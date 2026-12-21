@@ -50,3 +50,6 @@ html, body { margin: 0; height: 100%; color: var(--texto); background: var(--fon
 .num.x { background: #fff; color: var(--mal); border-color: var(--mal); }
 .deposito { background: #1d2330; color: #fff; border-radius: 4px; padding: 2px 5px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 @media (max-width: 800px) { .app { grid-template-columns: 1fr; grid-template-rows: 45% 55%; } .mapa { order: -1; } .sub { display: none; } }
+.check { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.etq-zona { display: inline-block; transform: translate(-50%, -50%); white-space: nowrap; font-size: 11px; font-weight: 600;
+  color: #344054; background: rgba(255,255,255,.75); padding: 1px 5px; border-radius: 4px; pointer-events: none; }

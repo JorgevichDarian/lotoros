@@ -22,10 +22,10 @@ def csv_rutas(res: Resultado) -> str:
             w.writerow([r.vehiculo.patente.removesuffix("-2"), r.vehiculo.vuelta, n, p.cliente,
                         f"{p.parte}/{p.partes}" if p.partes > 1 else "", hhmm(v.llegada_s),
                         "SI" if v.fuera_de_horario else "", f"{p.pallets:.2f}".replace(".", ","),
-                        p.bultos, f"{p.kg:.0f}", p.zona or "", f"{p.lat:.6f}", f"{p.lng:.6f}"])
+                        p.bultos, f"{p.kg:.0f}", (p.zona or "").split("·")[0], f"{p.lat:.6f}", f"{p.lng:.6f}"])
     for p, motivo in res.sin_rutear:
         w.writerow(["SIN RUTEAR", "", "", p.cliente, "", "", "", f"{p.pallets:.2f}".replace(".", ","),
-                    p.bultos, f"{p.kg:.0f}", p.zona or "", f"{p.lat:.6f}", f"{p.lng:.6f}"])
+                    p.bultos, f"{p.kg:.0f}", (p.zona or "").split("·")[0], f"{p.lat:.6f}", f"{p.lng:.6f}"])
     return buf.getvalue()
 
 
@@ -50,7 +50,7 @@ def rutas_dict(res: Resultado, nombres: dict[str, str] | None = None) -> dict:
     def parada(p, extra=None):
         d = {"cliente": p.cliente, "nombre": nombres.get(p.cliente, ""), "lat": round(p.lat, 6),
              "lng": round(p.lng, 6), "pallets": round(p.pallets, 2), "bultos": p.bultos,
-             "kg": round(p.kg), "zona": p.zona or "", "tipo": p.tipo,
+             "kg": round(p.kg), "zona": (p.zona or "").split("·")[0], "tipo": p.tipo,
              "parte": f"{p.parte}/{p.partes}" if p.partes > 1 else ""}
         d.update(extra or {})
         return d

@@ -67,6 +67,18 @@ def zona_por_bloques(paso_grados: float = 0.018):
     return zona
 
 
+def zona_por_poligonos(zonas, paso_grados: float = 0.018, sin_zona: str = "Sin zona"):
+    """Zona del My Maps que contiene al cliente. Cada zona se parte además en bloques de ~2 km
+    ("Zona·Bxx_yy") para poder repartir una zona grande entre varios camiones llenando primero
+    los bloques más cercanos. Fuera de los polígonos: "Sin zona·Bxx_yy"."""
+    from .fuentes.kml import zona_de
+    bloque = zona_por_bloques(paso_grados)
+
+    def zona(lat: float, lng: float) -> str:
+        return f"{zona_de(zonas, lat, lng) or sin_zona}·{bloque(lat, lng)}"
+    return zona
+
+
 def vehiculos_del_dia(camiones: list[Camion], dia: date, zonas_por_patente: dict[str, list[str]],
                       segunda_vuelta: bool) -> list[Vehiculo]:
     r = reglas()

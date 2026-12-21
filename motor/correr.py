@@ -22,9 +22,10 @@ class Corrida:
 
 def correr(pedidos: dict[str, PedidoCliente], clientes: dict[str, Cliente], camiones: list[Camion],
            ventanas: dict[str, VentanaCliente], fecha: date, osrm: str | None = None,
-           modo: str = "todos", segundos: int = 60) -> Corrida:
+           modo: str = "todos", segundos: int = 60, zonas=None) -> Corrida:
+    """zonas: lista de kml.Zona (capa "Zonas de reparto"); sin ellas, bloques de ~2 km."""
     sv = armar.necesita_segunda_vuelta(pedidos, camiones)
-    paradas, av2 = armar.paradas_del_dia(pedidos, clientes, ventanas, {}, zona_de=armar.zona_por_bloques())
+    paradas, av2 = armar.paradas_del_dia(pedidos, clientes, ventanas, {}, zona_de=armar.zona_por_poligonos(zonas) if zonas else armar.zona_por_bloques())
     vehiculos = armar.vehiculos_del_dia(camiones, fecha, {}, sv)
     paradas = dividir_grandes(paradas, vehiculos)
     reg = armar.region()["deposito"]

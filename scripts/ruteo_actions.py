@@ -25,7 +25,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
 from motor.correr import correr  # noqa: E402
-from motor.fuentes import beway, clientes as fclientes, flota  # noqa: E402
+from motor.fuentes import beway, clientes as fclientes, flota, kml  # noqa: E402
 from motor.salida import csv_rutas, rutas_dict  # noqa: E402
 
 CFG = json.loads((RAIZ / "config" / "google.json").read_text())
@@ -137,7 +137,16 @@ def main() -> None:
         tmp.flush()
         camiones, ventanas = flota.leer(tmp.name)
 
-    c = correr(pedidos, clientes, camiones, ventanas, a.fecha, a.osrm, a.modo, a.segundos)
+    # Zonas del My Maps (solo los polígonos, exportados a "LoToROS - zonas.json" en la carpeta).
+    zonas, zonas_geo = None, ""
+    f = g.buscar(f"'{fuentes['carpeta']}' in parents and name contains 'zonas.json'")
+    if f:
+        datos_zonas = json.loads(g.bajar(f[0]["id"]))
+        zonas = kml.desde_json(datos_zonas).get(fuentes.get("capa_zonas", "Zonas de reparto"))
+        zonas_geo = json.dumps({"zonas": [{"nombre": z["nombre"], "anillos": z["anillos"]}
+                                          for z in datos_zonas.get(fuentes.get("capa_zonas", "Zonas de reparto"), [])]},
+                               ensure_ascii=False, separators=(",", ":"))
+    c = correr(pedidos, clientes, camiones, ventanas, a.fecha, a.osrm, a.modo, a.segundos, zonas)
     res = c.resultado
     rut = sum(len(r.visitas) for r in res.rutas)
     pal = sum(r.pallets for r in res.rutas)
@@ -145,7 +154,7 @@ def main() -> None:
     ocup = [r.ocupacion for r in res.rutas]
     resumen = {
         "pedidos_clientes": c.pedidos_clientes, "pedidos_pallets": round(c.pedidos_pallets, 1),
-        "flota_pallets": c.flota_pallets, "segunda_vuelta": c.segunda_vuelta, "matriz": c.matriz,
+        "flota_pallets": c.flota_pallets, "segunda_vuelta": c.segunda_vuelta, "matriz": c.matriz, "zonas": "My Maps" if zonas else "bloques de 2 km",
         "viajes": len(res.rutas), "paradas_ruteadas": rut, "pallets_ruteados": round(pal, 1),
         "paradas_sin_rutear": len(res.sin_rutear),
         "pallets_sin_rutear": round(sum(p.pallets for p, _ in res.sin_rutear), 1),
@@ -158,6 +167,7 @@ def main() -> None:
     g.guardar("corridas", corrida, {
         "fecha": f"{a.fecha:%Y-%m-%d}", "modo": a.modo, "creada": dt.datetime.now(dt.timezone.utc),
         "resumen": resumen, "csv": csv_rutas(res),
+        "zonas_geo": zonas_geo,
         **rutas_dict(res, {k: v.nombre for k, v in clientes.items()}), "avisos": (av1 + av_cli + c.avisos)[:300],
     })
     # Solo totales en el log (repo público).

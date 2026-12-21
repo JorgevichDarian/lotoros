@@ -118,6 +118,11 @@ def dividir_grandes(paradas: list[Parada], vehiculos: list[Vehiculo]) -> list[Pa
     return resultado
 
 
+def zona_base(z: str | None) -> str:
+    """Las zonas grandes se parten en bloques "Zona·Bxx_yy"; esto devuelve "Zona"."""
+    return (z or "").split("·")[0]
+
+
 def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tuple[float, float]) -> tuple[dict[str, set[int]], list[str]]:
     """Fase 1. Devuelve, por parada, el conjunto de índices de vehículos permitidos.
 
@@ -141,7 +146,7 @@ def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tu
 
     duenos: dict[str, set[int]] = {}
     for z in por_zona:
-        d = {i for i in principales if z in vehiculos[i].zonas}
+        d = {i for i in principales if zona_base(z) in vehiculos[i].zonas}
         if d:
             duenos[z] = d
 
@@ -157,60 +162,8 @@ def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tu
         centro[i] = (sum(a for a, _ in pts) / len(pts), sum(b for _, b in pts) / len(pts)) if pts else deposito
 
     libres = [z for z in por_zona if z not in duenos]
-    libres_sin_lugar: list[str] = []
     if libres:
-        # barrido por ángulo desde el depósito: cada camión toma un sector continuo de bloques
-        def angulo(z: str) -> float:
-            ps = por_zona[z]
-            la, lo = sum(p.lat for p in ps) / len(ps), sum(p.lng for p in ps) / len(ps)
-            return math.atan2(la - deposito[0], (lo - deposito[1]) * math.cos(math.radians(deposito[0])))
-
-        libres.sort(key=angulo)
-        libres_camion = [i for i in principales if carga[i] < vehiculos[i].pallets * 0.5]
-        k = 0
-        clientes_en = {i: 0 for i in principales}
-        for z in libres:
-            pal = sum(p.pallets for p in por_zona[z])
-            ncli = len({p.cliente for p in por_zona[z]})
-            while k < len(libres_camion):
-                i = libres_camion[k]
-                if carga[i] + pal <= vehiculos[i].pallets + 1e-9 and clientes_en[i] + ncli <= vehiculos[i].max_clientes:
-                    duenos[z] = {i}
-                    carga[i] += pal
-                    clientes_en[i] += ncli
-                    break
-                if carga[i] == 0 and pal > vehiculos[i].pallets:
-                    # un bloque más grande que un camión: se reparte entre este y el siguiente
-                    duenos[z] = {i} | ({libres_camion[k + 1]} if k + 1 < len(libres_camion) else set())
-                    avisos.append(f"La zona {z} ({pal:.1f} pallets) no entra en un solo camión: se reparte entre dos")
-                    k += 2
-                    break
-                k += 1
-            else:
-                libres_sin_lugar.append(z)
-        # bloques que no entraron en el barrido: van enteros al camión más cercano que tenga lugar
-        def centro_de(i: int) -> tuple[float, float]:
-            pts = [(p.lat, p.lng) for zz, ids in duenos.items() if i in ids and zz in por_zona for p in por_zona[zz]]
-            return (sum(a for a, _ in pts) / len(pts), sum(b for _, b in pts) / len(pts)) if pts else deposito
-
-        sin_lugar_final = []
-        for z in sorted(libres_sin_lugar, key=lambda z: sum(p.pallets for p in por_zona[z])):
-            ps = por_zona[z]
-            pal = sum(p.pallets for p in ps)
-            ncli = len({p.cliente for p in ps})
-            cz = (sum(p.lat for p in ps) / len(ps), sum(p.lng for p in ps) / len(ps))
-            cand = sorted((i for i in libres_camion
-                           if carga[i] + pal <= vehiculos[i].pallets + 1e-9 and clientes_en[i] + ncli <= vehiculos[i].max_clientes),
-                          key=lambda i: haversine_m(*cz, *centro_de(i)))
-            if cand:
-                duenos[z] = {cand[0]}
-                carga[cand[0]] += pal
-                clientes_en[cand[0]] += ncli
-            else:
-                sin_lugar_final.append(z)
-        libres_sin_lugar = sin_lugar_final
-        if libres_sin_lugar:
-            avisos.append(f"{len(libres_sin_lugar)} bloques no entran en la flota del día; solo se rutean si sobra lugar")
+        avisos += _barrido_por_zonas(libres, por_zona, principales, vehiculos, carga, duenos, deposito)
 
     permitidos: dict[str, set[int]] = {}
     for p in paradas:
@@ -230,6 +183,72 @@ def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tu
             if not tarde:
                 permitidos[p.id] = {i for i in permitidos[p.id] if vehiculos[i].vuelta == 1}
     return permitidos, avisos
+
+
+def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], principales: list[int],
+                       vehiculos: list[Vehiculo], carga: dict[int, float], duenos: dict[str, set[int]],
+                       deposito: tuple[float, float]) -> list[str]:
+    """Reparte los bloques sin camión asignado en sectores continuos.
+
+    Los bloques se ordenan por lado del río, luego por el ángulo (desde el depósito) del centro
+    de su zona y por último por el ángulo del propio bloque: así los bloques de una misma zona
+    quedan juntos y cada camión toma un tramo continuo de esa secuencia. La demanda se reparte
+    en proporción a la capacidad (pallets y clientes) de cada camión, para que salgan todos y
+    lo que no entra se descarte en los bordes de cada tramo y no en un camión aparte.
+    """
+    avisos: list[str] = []
+    cos = math.cos(math.radians(deposito[0]))
+
+    def centro(ps: list[Parada]) -> tuple[float, float]:
+        return sum(p.lat for p in ps) / len(ps), sum(p.lng for p in ps) / len(ps)
+
+    def angulo(c: tuple[float, float]) -> float:
+        return math.atan2(c[0] - deposito[0], (c[1] - deposito[1]) * cos)
+
+    grupos: dict[str, list[Parada]] = {}
+    for z in libres:
+        base = zona_base(z)
+        clave = z if base in ("", "Sin zona") else base
+        grupos.setdefault(clave, []).extend(por_zona[z])
+    ang_grupo = {g: angulo(centro(ps)) for g, ps in grupos.items()}
+
+    def clave(z: str) -> tuple:
+        ps = por_zona[z]
+        base = zona_base(z)
+        g = z if base in ("", "Sin zona") else base
+        lado = max({p.lado for p in ps}, key=lambda l: sum(p.pallets for p in ps if p.lado == l))
+        return (lado, ang_grupo[g], g, angulo(centro(ps)))
+
+    libres = sorted(libres, key=clave)
+    camiones = [i for i in principales if carga[i] < vehiculos[i].pallets * 0.5]
+    if not camiones:
+        return [f"{len(libres)} bloques sin camión con lugar: solo se rutean si sobra"]
+    pal_z = {z: sum(p.pallets for p in por_zona[z]) for z in libres}
+    cli_z = {z: len({p.cliente for p in por_zona[z]}) for z in libres}
+    total_pal, total_cli = sum(pal_z.values()), sum(cli_z.values())
+    cap_pal = sum(max(vehiculos[i].pallets - carga[i], 0.1) for i in camiones)
+    cap_cli = sum(vehiculos[i].max_clientes for i in camiones)
+    cuota_pal = {i: total_pal * max(vehiculos[i].pallets - carga[i], 0.1) / cap_pal for i in camiones}
+    cuota_cli = {i: total_cli * vehiculos[i].max_clientes / cap_cli for i in camiones}
+    k, pal, cli = 0, 0.0, 0
+    for z in libres:
+        i = camiones[k]
+        llena = max(pal / cuota_pal[i], cli / cuota_cli[i]) if (pal or cli) else 0.0
+        mitad = max((pal + pal_z[z] / 2) / cuota_pal[i], (cli + cli_z[z] / 2) / cuota_cli[i])
+        if llena > 0 and mitad > 1 and k + 1 < len(camiones):
+            k, pal, cli = k + 1, 0.0, 0
+            i = camiones[k]
+        duenos[z] = {i}
+        if pal_z[z] > vehiculos[i].pallets and k + 1 < len(camiones):
+            duenos[z].add(camiones[k + 1])
+            avisos.append(f"El bloque {z} ({pal_z[z]:.1f} pallets) no entra en un camión: se reparte entre dos")
+        pal += pal_z[z]
+        cli += cli_z[z]
+        carga[i] += pal_z[z]
+    if total_pal > cap_pal:
+        avisos.append(f"La demanda sin camión fijo ({total_pal:.1f} pallets) supera la capacidad libre "
+                      f"({cap_pal:.1f}); en cada sector queda afuera lo que no entra")
+    return avisos
 
 
 # ---------------------------------------------------------------- fase 2
@@ -346,7 +365,7 @@ def resolver(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tuple[f
             pallets=sum(x.parada.pallets for x in visitas),
             kg=sum(x.parada.kg for x in visitas),
             bultos=sum(x.parada.bultos for x in visitas),
-            zonas=sorted({x.parada.zona for x in visitas if x.parada.zona}),
+            zonas=sorted({zona_base(x.parada.zona) for x in visitas if x.parada.zona}),
             distancia_m=metros,
         ))
     sin = [(p, motivo_sin_rutear(p, vehiculos, permitidos)) for j, p in enumerate(paradas, start=1) if j not in atendidas]

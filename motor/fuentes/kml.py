@@ -61,3 +61,18 @@ def zona_de(capa: list[Zona], lat: float, lng: float) -> str | None:
         if z.contiene(lat, lng):
             return z.nombre
     return None
+
+
+def desde_json(datos: dict) -> dict[str, list[Zona]]:
+    """Mismo resultado que leer(), desde {capa: [{nombre, anillos: [[[lng, lat], ...]]}]}
+    (formato de zonas.json, que guarda solo los polígonos del My Maps)."""
+    capas: dict[str, list[Zona]] = {}
+    for capa, zonas in datos.items():
+        for z in zonas:
+            poligonos = []
+            for anillo in z.get("anillos", []):
+                p = Polygon([(x, y) for x, y in anillo])
+                poligonos.append(p if p.is_valid else p.buffer(0))
+            if poligonos:
+                capas.setdefault(capa, []).append(Zona(z.get("nombre", "").strip(), capa, unary_union(poligonos)))
+    return capas

@@ -19,12 +19,16 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (x, d = 1) => Number(x || 0).toLocaleString("es-AR", { maximumFractionDigits: d });
 
-let mapa, capas = [], corridaActual = null;
+let mapa, capas = [], capaZonas = null, corridaActual = null;
 
 $("entrar").addEventListener("click", () => signInWithPopup(auth, new GoogleAuthProvider()).catch(mostrarError));
 $("salir").addEventListener("click", () => signOut(auth));
 $("corrida").addEventListener("change", (e) => cargarCorrida(e.target.value));
 $("csv").addEventListener("click", descargarCsv);
+$("verZonas").addEventListener("change", (e) => {
+  if (!capaZonas) return;
+  if (e.target.checked) capaZonas.addTo(mapa); else capaZonas.remove();
+});
 
 onAuthStateChanged(auth, async (u) => {
   $("login").hidden = !!u;
@@ -78,9 +82,28 @@ async function cargarCorrida(id) {
   pintar(corridaActual);
 }
 
+function pintarZonas(c) {
+  if (capaZonas) capaZonas.remove();
+  capaZonas = null;
+  let geo;
+  try { geo = JSON.parse(c.zonas_geo || "null"); } catch { geo = null; }
+  if (!geo?.zonas?.length) return;
+  capaZonas = L.layerGroup();
+  geo.zonas.forEach((z) => {
+    const anillos = z.anillos.map((a) => a.map(([lng, lat]) => [lat, lng]));
+    L.polygon(anillos, { color: "#344054", weight: 1.5, opacity: .7, fillColor: "#98a2b3", fillOpacity: .08, interactive: false })
+      .addTo(capaZonas);
+    const centro = L.polygon(anillos).getBounds().getCenter();
+    L.marker(centro, { interactive: false, keyboard: false,
+      icon: L.divIcon({ className: "", iconSize: null, html: `<span class="etq-zona">${esc(z.nombre)}</span>` }) }).addTo(capaZonas);
+  });
+  if ($("verZonas").checked) capaZonas.addTo(mapa);
+}
+
 function pintar(c) {
   capas.forEach((l) => l.remove());
   capas = [];
+  pintarZonas(c);
   const r = c.resumen || {};
   $("totales").innerHTML = [
     [r.viajes, "viajes"], [num(r.pallets_ruteados) + " / " + num(r.flota_pallets, 0), "pallets / flota"],
