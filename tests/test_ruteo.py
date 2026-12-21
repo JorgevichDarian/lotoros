@@ -54,3 +54,19 @@ def test_modo_ocupacion_usa_menos_camiones():
     paradas = [Parada(f"x{k}", f"x{k}", -38.95 + k * 0.002, -68.06, 1.0) for k in range(5)]
     vehiculos = [Vehiculo(f"C{k}", 8, 9000, 35, (7 * H + 1800, 8 * H), 9 * H) for k in range(3)]
     assert len(_correr(paradas, vehiculos, "ocupacion").rutas) == 1
+
+
+def test_osrm_respeta_ceros_y_caminos_faltantes(monkeypatch):
+    from motor import matriz
+
+    class R:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"code": "Ok", "durations": [[0, 60], [None, 0]], "distances": [[0, 500], [None, 0]]}
+
+    monkeypatch.setattr(matriz.requests, "get", lambda *a, **k: R())
+    dur, dist = matriz.osrm("http://x", [(-38.9, -68.1), (-38.95, -68.05)])
+    assert dur == [[0, 60], [4 * 3600, 0]]
+    assert dist == [[0, 500], [200_000, 0]]

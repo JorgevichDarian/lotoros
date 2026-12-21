@@ -16,8 +16,12 @@ def osrm(base: str, puntos: list[tuple[float, float]]) -> tuple[list[list[int]],
     if data.get("code") != "Ok":
         raise RuntimeError(f"OSRM: {data.get('code')} {data.get('message', '')}")
     n = len(puntos)
-    dur = [[int(round(data["durations"][i][j] or 10**6)) for j in range(n)] for i in range(n)]
-    dist = [[int(round(data["distances"][i][j] or 10**7)) for j in range(n)] for i in range(n)]
+    # None = OSRM no encontró camino: se usa un valor alto pero que no rompe el horizonte del día.
+    # Ojo: 0 es válido (diagonal, puntos repetidos al dividir pedidos grandes).
+    def val(x, sin_camino: int) -> int:
+        return sin_camino if x is None else int(round(x))
+    dur = [[val(data["durations"][i][j], 4 * 3600) for j in range(n)] for i in range(n)]
+    dist = [[val(data["distances"][i][j], 200_000) for j in range(n)] for i in range(n)]
     return dur, dist
 
 
