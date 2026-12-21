@@ -1,0 +1,43 @@
+"""Salida del ruteo: CSV para descargar y resumen por camión."""
+from __future__ import annotations
+
+import csv
+import io
+
+from .ruteo import Resultado
+
+
+def hhmm(seg: int) -> str:
+    return f"{seg // 3600:02d}:{seg % 3600 // 60:02d}"
+
+
+def csv_rutas(res: Resultado) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    w.writerow(["camion", "vuelta", "orden", "cliente", "parte", "llegada", "fuera_de_horario",
+                "pallets", "bultos", "kg", "zona", "lat", "lng"])
+    for r in res.rutas:
+        for n, v in enumerate(r.visitas, start=1):
+            p = v.parada
+            w.writerow([r.vehiculo.patente.removesuffix("-2"), r.vehiculo.vuelta, n, p.cliente,
+                        f"{p.parte}/{p.partes}" if p.partes > 1 else "", hhmm(v.llegada_s),
+                        "SI" if v.fuera_de_horario else "", f"{p.pallets:.2f}".replace(".", ","),
+                        p.bultos, f"{p.kg:.0f}", p.zona or "", f"{p.lat:.6f}", f"{p.lng:.6f}"])
+    for p, motivo in res.sin_rutear:
+        w.writerow(["SIN RUTEAR", "", "", p.cliente, "", "", "", f"{p.pallets:.2f}".replace(".", ","),
+                    p.bultos, f"{p.kg:.0f}", p.zona or "", f"{p.lat:.6f}", f"{p.lng:.6f}"])
+    return buf.getvalue()
+
+
+def resumen(res: Resultado) -> str:
+    lineas = []
+    for r in sorted(res.rutas, key=lambda r: r.vehiculo.patente):
+        lineas.append(
+            f"{r.vehiculo.patente:10} v{r.vehiculo.vuelta} {len(r.visitas):3d} clientes  "
+            f"{r.pallets:5.1f}/{r.vehiculo.pallets:<4g} pallets ({r.ocupacion:4.0%})  {r.bultos:5d} bultos  "
+            f"{r.kg:7.0f} kg  {hhmm(r.salida_s)}-{hhmm(r.regreso_s)}  {r.distancia_m / 1000:5.1f} km  "
+            f"fuera de horario: {sum(v.fuera_de_horario for v in r.visitas)}")
+    tot = sum(r.pallets for r in res.rutas)
+    lineas.append(f"Ruteados: {sum(len(r.visitas) for r in res.rutas)} paradas, {tot:.1f} pallets en {len(res.rutas)} viajes")
+    lineas.append(f"Sin rutear: {len(res.sin_rutear)} paradas, {sum(p.pallets for p, _ in res.sin_rutear):.1f} pallets")
+    return "\n".join(lineas)
