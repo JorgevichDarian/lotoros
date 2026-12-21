@@ -109,6 +109,7 @@ function pintar(c) {
     [r.viajes, "viajes"], [num(r.pallets_ruteados) + " / " + num(r.flota_pallets, 0), "pallets / flota"],
     [Math.round((r.ocupacion_media || 0) * 100) + "%", "ocupación media"],
     [r.paradas_ruteadas, "paradas ruteadas"], [r.paradas_sin_rutear, "sin rutear"], [num(r.km_total, 0) + " km", "recorrido total"],
+    ...(r.fuera_de_frecuencia != null ? [[r.fuera_de_frecuencia, "fuera de frecuencia"], [r.fuera_de_horario ?? 0, "llegan tarde"], [r.zonas || "", "zonas"]] : []),
   ].map(([v, t]) => `<div class="total"><b>${esc(v)}</b><span>${esc(t)}</span></div>`).join("");
 
   const cont = $("tarjetas");
@@ -123,7 +124,7 @@ function pintar(c) {
     v.paradas.forEach((p, n) => {
       limites.extend([p.lat, p.lng]);
       L.marker([p.lat, p.lng], { icon: L.divIcon({ className: "", iconSize: [22, 22],
-        html: `<span class="num" style="--color:${color}">${n + 1}</span>` }) })
+        html: `<span class="num${p.fuera_de_frecuencia ? " frec-num" : ""}" style="--color:${color}">${n + 1}</span>` }) })
         .bindPopup(popup(p, v, n + 1)).addTo(grupo);
     });
     capas.push(grupo);
@@ -147,6 +148,7 @@ function popup(p, v, n) {
   return cab + `${esc(p.cliente)} · ${esc(p.nombre)}<br>` +
     (p.llegada ? `Llegada ${esc(p.llegada)}${p.fuera_de_horario ? ' <b style="color:#b42318">fuera de horario</b>' : ""}<br>` : "") +
     `${num(p.pallets, 2)} pallets · ${esc(p.bultos)} bultos · ${num(p.kg, 0)} kg` +
+    (p.fuera_de_frecuencia ? `<br><b style="color:#b54708">Fuera de su frecuencia (${esc(p.frecuencia)})</b>` : "") +
     (p.parte ? `<br>Pedido dividido: parte ${esc(p.parte)}` : "") + (p.motivo ? `<br>${esc(p.motivo)}` : "");
 }
 
@@ -164,9 +166,10 @@ function tarjeta(v, color, grupo) {
       <span><b>${num(v.bultos, 0)}</b> bultos</span><span><b>${num(v.kg, 0)}</b> kg</span><span><b>${num(v.km)}</b> km</span>
       <span>Sale <b>${esc(v.salida)}</b></span><span>Vuelve <b>${esc(v.regreso)}</b></span>
       <span><b>${v.paradas.filter((p) => p.fuera_de_horario).length}</b> tarde</span>
+      ${v.paradas.some((p) => p.fuera_de_frecuencia) ? `<span class="frec" style="grid-column: span 3"><b>${v.paradas.filter((p) => p.fuera_de_frecuencia).length}</b> fuera de frecuencia</span>` : ""}
     </div>
     <ol class="paradas" hidden>${v.paradas.map((p, n) => `
-      <li><span>${n + 1}</span><span>${esc(p.nombre || p.cliente)}</span>
+      <li><span>${n + 1}</span><span>${esc(p.nombre || p.cliente)}${p.fuera_de_frecuencia ? ` <span class="frec" title="Frecuencia ${esc(p.frecuencia)}">⚑ ${esc(p.frecuencia)}</span>` : ""}</span>
       <span class="${p.fuera_de_horario ? "tarde" : ""}">${esc(p.llegada)}</span></li>`).join("")}</ol>`;
   t.addEventListener("click", () => enfocar(t, grupo));
   return t;

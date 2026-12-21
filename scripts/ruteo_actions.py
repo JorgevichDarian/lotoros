@@ -24,6 +24,7 @@ import requests
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
+from motor import frecuencia  # noqa: E402
 from motor.correr import correr  # noqa: E402
 from motor.fuentes import beway, clientes as fclientes, flota, kml  # noqa: E402
 from motor.salida import csv_rutas, rutas_dict  # noqa: E402
@@ -138,11 +139,13 @@ def main() -> None:
         camiones, ventanas = flota.leer(tmp.name)
 
     # Zonas del My Maps (solo los polígonos, exportados a "LoToROS - zonas.json" en la carpeta).
-    zonas, zonas_geo = None, ""
+    zonas, zonas_geo, capa_frec = None, "", None
     f = g.buscar(f"'{fuentes['carpeta']}' in parents and name contains 'zonas.json'")
     if f:
         datos_zonas = json.loads(g.bajar(f[0]["id"]))
-        zonas = kml.desde_json(datos_zonas).get(fuentes.get("capa_zonas", "Zonas de reparto"))
+        capas = kml.desde_json(datos_zonas)
+        zonas = capas.get(fuentes.get("capa_zonas", "Zonas de reparto"))
+        capa_frec = capas.get(fuentes.get("capa_frecuencia", "Frecuencia"))
         zonas_geo = json.dumps({"zonas": [{"nombre": z["nombre"], "anillos": z["anillos"]}
                                           for z in datos_zonas.get(fuentes.get("capa_zonas", "Zonas de reparto"), [])]},
                                ensure_ascii=False, separators=(",", ":"))
@@ -163,12 +166,14 @@ def main() -> None:
         "ocupacion_media": round(sum(ocup) / len(ocup), 3) if ocup else 0,
         "fuera_de_horario": sum(v.fuera_de_horario for r in res.rutas for v in r.visitas),
     }
+    rutas = rutas_dict(res, {k: v.nombre for k, v in clientes.items()})
+    resumen["fuera_de_frecuencia"] = frecuencia.marcar(rutas, capa_frec, a.fecha)
     corrida = f"{a.fecha:%Y-%m-%d}-{a.modo}-{os.environ.get('GITHUB_RUN_ID', 'local')}"
     g.guardar("corridas", corrida, {
         "fecha": f"{a.fecha:%Y-%m-%d}", "modo": a.modo, "creada": dt.datetime.now(dt.timezone.utc),
         "resumen": resumen, "csv": csv_rutas(res),
         "zonas_geo": zonas_geo,
-        **rutas_dict(res, {k: v.nombre for k, v in clientes.items()}), "avisos": (av1 + av_cli + c.avisos)[:300],
+        **rutas, "avisos": (av1 + av_cli + c.avisos)[:300],
     })
     # Solo totales en el log (repo público).
     print(f"Corrida guardada en Firestore: corridas/{corrida}")

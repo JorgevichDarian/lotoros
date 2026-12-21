@@ -70,3 +70,24 @@ def test_osrm_respeta_ceros_y_caminos_faltantes(monkeypatch):
     dur, dist = matriz.osrm("http://x", [(-38.9, -68.1), (-38.95, -68.05)])
     assert dur == [[0, 60], [4 * 3600, 0]]
     assert dist == [[0, 500], [200_000, 0]]
+
+
+def test_frecuencia_solo_avisa():
+    from datetime import date
+
+    from shapely.geometry import Polygon
+
+    from motor import frecuencia
+    from motor.fuentes.kml import Zona
+
+    assert frecuencia.dias_de("MI-VI Entregas especiales") == {"MI", "VI"}
+    assert frecuencia.dias_de("Centro NQN") == set()
+    capa = [Zona("LU-JU", "Frecuencia", Polygon([(-68.2, -39.0), (-68.0, -39.0), (-68.0, -38.9), (-68.2, -38.9)]))]
+    rutas = {"viajes": [{"paradas": [{"lat": -38.95, "lng": -68.1}, {"lat": -38.5, "lng": -68.1}]}],
+             "sin_rutear": [{"lat": -38.95, "lng": -68.1}]}
+    assert frecuencia.marcar(rutas, capa, date(2026, 12, 22)) == 1  # martes
+    p1, p2 = rutas["viajes"][0]["paradas"]
+    assert p1["fuera_de_frecuencia"] and p1["frecuencia"] == "LU-JU"
+    assert not p2["fuera_de_frecuencia"] and p2["frecuencia"] == ""
+    assert rutas["sin_rutear"][0]["fuera_de_frecuencia"]
+    assert frecuencia.marcar(rutas, capa, date(2026, 12, 21)) == 0  # lunes
