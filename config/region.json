@@ -1,0 +1,8 @@
+{
+  "nombre": "Alto Valle (Neuquén - Cipolletti)",
+  "deposito": {"lat": -38.88966, "lng": -68.10383},
+  "bbox": {"oeste": -68.60, "sur": -39.12, "este": -67.80, "norte": -38.52},
+  "osm_fuente": "https://download.geofabrik.de/south-america/argentina-latest.osm.pbf",
+  "osrm_imagen": "ghcr.io/project-osrm/osrm-backend:v26.6.1-amd64-alpine",
+  "osrm_perfil": "/opt/car.lua"
+}

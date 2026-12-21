@@ -1,0 +1,77 @@
+name: mapa
+
+# Prepara el grafo de calles de OSRM para el Alto Valle y lo publica como
+# asset de la release "mapa-osrm". Las corridas de ruteo lo descargan de ahí.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 0" # domingos 03:00 hora de Argentina
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mapa
+  cancel-in-progress: false
+
+jobs:
+  construir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Leer configuración
+        id: cfg
+        run: |
+          echo "fuente=$(jq -r .osm_fuente config/region.json)" >> "$GITHUB_OUTPUT"
+          echo "imagen=$(jq -r .osrm_imagen config/region.json)" >> "$GITHUB_OUTPUT"
+          echo "perfil=$(jq -r .osrm_perfil config/region.json)" >> "$GITHUB_OUTPUT"
+          echo "bbox=$(jq -r '.bbox | "\(.oeste),\(.sur),\(.este),\(.norte)"' config/region.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Instalar osmium
+        run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+
+      - name: Descargar Argentina (Geofabrik)
+        run: |
+          mkdir -p work
+          curl -fsSL --retry 3 -o work/argentina.osm.pbf "${{ steps.cfg.outputs.fuente }}"
+          ls -lh work/argentina.osm.pbf
+
+      - name: Recortar el Alto Valle
+        run: |
+          osmium extract --bbox "${{ steps.cfg.outputs.bbox }}" --strategy complete_ways \
+            work/argentina.osm.pbf -o work/altovalle.osm.pbf --overwrite
+          rm work/argentina.osm.pbf
+          ls -lh work/altovalle.osm.pbf
+
+      - name: Procesar con OSRM (MLD)
+        run: |
+          IMG="${{ steps.cfg.outputs.imagen }}"
+          docker pull -q "$IMG"
+          docker run --rm -v "$PWD/work:/data" "$IMG" osrm-extract -p "${{ steps.cfg.outputs.perfil }}" /data/altovalle.osm.pbf
+          docker run --rm -v "$PWD/work:/data" "$IMG" osrm-partition /data/altovalle.osrm
+          docker run --rm -v "$PWD/work:/data" "$IMG" osrm-customize /data/altovalle.osrm
+
+      - name: Prueba rápida (depósito a centros de cada localidad)
+        run: |
+          docker run -d --name osrm -p 5000:5000 -v "$PWD/work:/data" "${{ steps.cfg.outputs.imagen }}" \
+            osrm-routed --algorithm mld --max-table-size 2000 /data/altovalle.osrm
+          for i in $(seq 1 30); do curl -sf "http://localhost:5000/nearest/v1/driving/-68.10383,-38.88966" >/dev/null && break; sleep 1; done
+          python3 scripts/prueba_osrm.py http://localhost:5000
+          docker rm -f osrm
+
+      - name: Empaquetar
+        run: |
+          tar -C work -czf mapa-osrm.tar.gz --exclude='*.osm.pbf' .
+          ls -lh mapa-osrm.tar.gz
+          date -u +%Y-%m-%dT%H:%MZ > mapa-osrm.fecha
+
+      - name: Publicar en la release "mapa-osrm"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view mapa-osrm >/dev/null 2>&1 || \
+            gh release create mapa-osrm --title "Mapa OSRM del Alto Valle" \
+              --notes "Grafo de OSRM generado automáticamente. Datos © colaboradores de OpenStreetMap (ODbL)."
+          gh release upload mapa-osrm mapa-osrm.tar.gz mapa-osrm.fecha --clobber

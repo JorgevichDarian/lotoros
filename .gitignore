@@ -1,0 +1,16 @@
+# Este repo es público: nunca subir datos reales.
+datos/
+entradas/
+salidas/
+*.osm.pbf
+*.osrm*
+*.xlsx
+*.xls
+*.csv
+*.txt
+!requirements*.txt
+*.json.local
+service-account*.json
+.env
+__pycache__/
+.venv/
