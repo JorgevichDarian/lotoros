@@ -46,7 +46,7 @@ class Google:
 
     def buscar(self, q: str) -> list[dict]:
         r = requests.get(DRIVE, headers=self._h(), timeout=60, params={
-            "q": q + " and trashed = false", "orderBy": "modifiedTime desc", "pageSize": 20,
+            "q": q + " and trashed = false", "orderBy": "modifiedTime desc", "pageSize": 100,
             "fields": "files(id,name,modifiedTime)", "supportsAllDrives": "true",
             "includeItemsFromAllDrives": "true"})
         r.raise_for_status()
@@ -89,6 +89,22 @@ class Google:
             raise SystemExit(f"Firestore respondió {r.status_code} al guardar la corrida.")
 
 
+def buscar_flota(g: Google, raiz: str, fecha: dt.date) -> str:
+    """Disponibilidad de Flota / AÑO AAAA / AAAA.MM - Mes / ... AAAA.MM.DD.xlsx (recorre carpetas,
+    así no depende del índice de búsqueda de Drive)."""
+    carpeta = "mimeType = 'application/vnd.google-apps.folder'"
+    anio = [f for f in g.buscar(f"'{raiz}' in parents and {carpeta}") if str(fecha.year) in f["name"]]
+    mes = [f for a in anio for f in g.buscar(f"'{a['id']}' in parents and {carpeta}")
+           if f["name"].startswith(f"{fecha:%Y.%m}")]
+    clave = f"{fecha:%Y.%m.%d}"
+    for m in mes:
+        archivos = [f for f in g.buscar(f"'{m['id']}' in parents and not {carpeta}")
+                    if clave in f["name"] and f["name"].lower().endswith(".xlsx")]
+        if archivos:
+            return archivos[0]["id"]
+    raise SystemExit(f"No encuentro la flota del {clave} en la carpeta Disponibilidad de Flota.")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--fecha", required=True, type=dt.date.fromisoformat)
@@ -115,11 +131,7 @@ def main() -> None:
     if a.flota:
         fid = a.flota
     else:
-        nombre = f"Disponibilidad Flota - Logistica Total - {a.fecha:%Y.%m.%d}"
-        f = g.buscar(f"name contains '{nombre}'")
-        if not f:
-            raise SystemExit(f"La cuenta de servicio no encuentra '{nombre}.xlsx': falta el archivo o compartirlo.")
-        fid = f[0]["id"]
+        fid = buscar_flota(g, fuentes["flota_carpeta"], a.fecha)
     with tempfile.NamedTemporaryFile(suffix=".xlsx") as tmp:
         tmp.write(g.bajar(fid))
         tmp.flush()

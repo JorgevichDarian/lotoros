@@ -20,7 +20,7 @@ on:
         description: "ID del archivo BeWay en Drive (vacío = el .txt más nuevo de la carpeta LoToROS)"
         required: false
       flota:
-        description: "ID del xlsx de flota (vacío = se busca por nombre con la fecha)"
+        description: "ID del xlsx de flota (vacío = se busca en la carpeta Disponibilidad de Flota por la fecha)"
         required: false
 
 permissions:
