@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoToROS · Ruteo</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+  <header class="barra">
+    <div class="marca"><span class="logo">LoToROS</span><span class="sub">Ruteo · Logística Total</span></div>
+    <div class="controles" id="controles" hidden>
+      <label>Corrida
+        <select id="corrida"></select>
+      </label>
+      <button id="csv" class="btn">Descargar CSV</button>
+      <span id="usuario" class="usuario"></span>
+      <button id="salir" class="btn btn-sec">Salir</button>
+    </div>
+  </header>
+
+  <section id="login" class="login" hidden>
+    <div class="caja">
+      <h1>LoToROS</h1>
+      <p>Ingresá con tu cuenta de Google para ver las rutas.</p>
+      <button id="entrar" class="btn btn-grande">Ingresar con Google</button>
+      <p id="error" class="error" hidden></p>
+    </div>
+  </section>
+
+  <main id="app" class="app" hidden>
+    <aside class="lateral">
+      <div id="totales" class="totales"></div>
+      <div id="tarjetas" class="tarjetas"></div>
+    </aside>
+    <div id="mapa" class="mapa"></div>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

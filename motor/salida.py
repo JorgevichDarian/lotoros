@@ -41,3 +41,29 @@ def resumen(res: Resultado) -> str:
     lineas.append(f"Ruteados: {sum(len(r.visitas) for r in res.rutas)} paradas, {tot:.1f} pallets en {len(res.rutas)} viajes")
     lineas.append(f"Sin rutear: {len(res.sin_rutear)} paradas, {sum(p.pallets for p, _ in res.sin_rutear):.1f} pallets")
     return "\n".join(lineas)
+
+
+def rutas_dict(res: Resultado, nombres: dict[str, str] | None = None) -> dict:
+    """Estructura para la web: un elemento por viaje con sus paradas en orden, y los sin rutear."""
+    nombres = nombres or {}
+
+    def parada(p, extra=None):
+        d = {"cliente": p.cliente, "nombre": nombres.get(p.cliente, ""), "lat": round(p.lat, 6),
+             "lng": round(p.lng, 6), "pallets": round(p.pallets, 2), "bultos": p.bultos,
+             "kg": round(p.kg), "zona": p.zona or "", "tipo": p.tipo,
+             "parte": f"{p.parte}/{p.partes}" if p.partes > 1 else ""}
+        d.update(extra or {})
+        return d
+
+    viajes = []
+    for r in sorted(res.rutas, key=lambda r: (r.vehiculo.principal or r.vehiculo.patente, r.vehiculo.vuelta)):
+        viajes.append({
+            "patente": r.vehiculo.patente.removesuffix("-2"), "vuelta": r.vehiculo.vuelta,
+            "capacidad": r.vehiculo.pallets, "pallets": round(r.pallets, 2), "bultos": r.bultos,
+            "kg": round(r.kg), "ocupacion": round(r.ocupacion, 3), "zonas": r.zonas,
+            "salida": hhmm(r.salida_s), "regreso": hhmm(r.regreso_s), "km": round(r.distancia_m / 1000, 1),
+            "paradas": [parada(v.parada, {"llegada": hhmm(v.llegada_s), "fuera_de_horario": v.fuera_de_horario})
+                        for v in r.visitas],
+        })
+    return {"viajes": viajes,
+            "sin_rutear": [parada(p, {"motivo": m}) for p, m in res.sin_rutear]}

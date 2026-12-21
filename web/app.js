@@ -1,0 +1,184 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut }
+  from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+import { getFirestore, collection, query, orderBy, limit, getDocs, doc, getDoc }
+  from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+import { firebaseConfig } from "./firebase-config.js";
+
+const DEPOSITO = [-38.88966, -68.10383];
+const COLORES = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#17becf", "#8c564b", "#e377c2",
+  "#7f7f7f", "#bcbd22", "#005f73", "#ae2012", "#3a5a40", "#6a4c93", "#ca6702", "#0a9396", "#9b2226", "#588157",
+  "#3d405b", "#e07a5f", "#264653", "#2a9d8f", "#e76f51", "#457b9d", "#8338ec", "#fb5607"];
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const $ = (id) => document.getElementById(id);
+
+// Todo lo que viene de las planillas se escribe con textContent / escapado.
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = (x, d = 1) => Number(x || 0).toLocaleString("es-AR", { maximumFractionDigits: d });
+
+let mapa, capas = [], corridaActual = null;
+
+$("entrar").addEventListener("click", () => signInWithPopup(auth, new GoogleAuthProvider()).catch(mostrarError));
+$("salir").addEventListener("click", () => signOut(auth));
+$("corrida").addEventListener("change", (e) => cargarCorrida(e.target.value));
+$("csv").addEventListener("click", descargarCsv);
+
+onAuthStateChanged(auth, async (u) => {
+  $("login").hidden = !!u;
+  $("app").hidden = !u;
+  $("controles").hidden = !u;
+  if (!u) return;
+  $("usuario").textContent = u.email;
+  if (!mapa) iniciarMapa();
+  try {
+    await listarCorridas();
+  } catch (e) {
+    await signOut(auth);
+    mostrarError(e.code === "permission-denied"
+      ? new Error(`La cuenta ${u.email} no tiene acceso a LoToROS. Pedile a Darian que la habilite.`) : e);
+  }
+});
+
+function mostrarError(e) {
+  $("error").hidden = false;
+  $("error").textContent = e.message || String(e);
+}
+
+function iniciarMapa() {
+  mapa = L.map("mapa", { preferCanvas: true }).setView(DEPOSITO, 11);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, attribution: "© OpenStreetMap",
+  }).addTo(mapa);
+  L.marker(DEPOSITO, { zIndexOffset: 1000, icon: L.divIcon({ className: "", html: '<span class="deposito">CD</span>' }) }).addTo(mapa);
+}
+
+async function listarCorridas() {
+  const q = query(collection(db, "corridas"), orderBy("creada", "desc"), limit(30));
+  const snap = await getDocs(q);
+  const sel = $("corrida");
+  sel.replaceChildren();
+  snap.forEach((d) => {
+    const x = d.data();
+    const creada = x.creada?.toDate?.().toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" }) ?? "";
+    const op = document.createElement("option");
+    op.value = d.id;
+    op.textContent = `${x.fecha} · ${x.modo === "ocupacion" ? "Ocupación máxima" : "Salen todos"} · ${creada}`;
+    sel.append(op);
+  });
+  if (sel.options.length) cargarCorrida(sel.value);
+  else $("totales").textContent = "Todavía no hay corridas.";
+}
+
+async function cargarCorrida(id) {
+  const d = await getDoc(doc(db, "corridas", id));
+  corridaActual = { id, ...d.data() };
+  pintar(corridaActual);
+}
+
+function pintar(c) {
+  capas.forEach((l) => l.remove());
+  capas = [];
+  const r = c.resumen || {};
+  $("totales").innerHTML = [
+    [r.viajes, "viajes"], [num(r.pallets_ruteados) + " / " + num(r.flota_pallets, 0), "pallets / flota"],
+    [Math.round((r.ocupacion_media || 0) * 100) + "%", "ocupación media"],
+    [r.paradas_ruteadas, "paradas ruteadas"], [r.paradas_sin_rutear, "sin rutear"], [num(r.km_total, 0) + " km", "recorrido total"],
+  ].map(([v, t]) => `<div class="total"><b>${esc(v)}</b><span>${esc(t)}</span></div>`).join("");
+
+  const cont = $("tarjetas");
+  cont.replaceChildren();
+  const limites = L.latLngBounds([DEPOSITO]);
+  const colorDe = {};
+  (c.viajes || []).forEach((v, i) => {
+    const color = colorDe[v.patente] ??= COLORES[Object.keys(colorDe).length % COLORES.length];
+    const puntos = [DEPOSITO, ...v.paradas.map((p) => [p.lat, p.lng]), DEPOSITO];
+    const grupo = L.layerGroup().addTo(mapa);
+    L.polyline(puntos, { color, weight: 3, opacity: .8, dashArray: v.vuelta > 1 ? "6 6" : null }).addTo(grupo);
+    v.paradas.forEach((p, n) => {
+      limites.extend([p.lat, p.lng]);
+      L.marker([p.lat, p.lng], { icon: L.divIcon({ className: "", iconSize: [22, 22],
+        html: `<span class="num" style="--color:${color}">${n + 1}</span>` }) })
+        .bindPopup(popup(p, v, n + 1)).addTo(grupo);
+    });
+    capas.push(grupo);
+    cont.append(tarjeta(v, color, grupo));
+  });
+
+  if ((c.sin_rutear || []).length) {
+    const grupo = L.layerGroup().addTo(mapa);
+    c.sin_rutear.forEach((p) => {
+      L.marker([p.lat, p.lng], { icon: L.divIcon({ className: "", iconSize: [22, 22], html: '<span class="num x">×</span>' }) })
+        .bindPopup(popup(p)).addTo(grupo);
+    });
+    capas.push(grupo);
+    cont.append(tarjetaSinRutear(c.sin_rutear, grupo));
+  }
+  if (limites.isValid()) mapa.fitBounds(limites, { padding: [20, 20] });
+}
+
+function popup(p, v, n) {
+  const cab = v ? `<b>${esc(v.patente)}${v.vuelta > 1 ? " · 2.ª vuelta" : ""} · parada ${n}</b><br>` : "<b>Sin rutear</b><br>";
+  return cab + `${esc(p.cliente)} · ${esc(p.nombre)}<br>` +
+    (p.llegada ? `Llegada ${esc(p.llegada)}${p.fuera_de_horario ? ' <b style="color:#b42318">fuera de horario</b>' : ""}<br>` : "") +
+    `${num(p.pallets, 2)} pallets · ${esc(p.bultos)} bultos · ${num(p.kg, 0)} kg` +
+    (p.parte ? `<br>Pedido dividido: parte ${esc(p.parte)}` : "") + (p.motivo ? `<br>${esc(p.motivo)}` : "");
+}
+
+function tarjeta(v, color, grupo) {
+  const t = document.createElement("article");
+  t.className = "tarjeta";
+  t.style.setProperty("--color", color);
+  const ocup = Math.round(v.ocupacion * 100);
+  t.innerHTML = `
+    <h3>${esc(v.patente)} <span class="etiqueta ${v.vuelta > 1 ? "v2" : ""}">Viaje ${esc(v.vuelta)}</span></h3>
+    <div class="zona" title="${esc((v.zonas || []).join(", "))}">Zona: ${esc((v.zonas || []).join(", ") || "—")}</div>
+    <div class="barra-ocup"><i style="width:${Math.min(ocup, 100)}%"></i></div>
+    <div class="datos">
+      <span><b>${num(v.pallets)}</b>/${num(v.capacidad, 0)} pallets</span><span><b>${ocup}%</b> ocup.</span><span><b>${v.paradas.length}</b> clientes</span>
+      <span><b>${num(v.bultos, 0)}</b> bultos</span><span><b>${num(v.kg, 0)}</b> kg</span><span><b>${num(v.km)}</b> km</span>
+      <span>Sale <b>${esc(v.salida)}</b></span><span>Vuelve <b>${esc(v.regreso)}</b></span>
+      <span><b>${v.paradas.filter((p) => p.fuera_de_horario).length}</b> tarde</span>
+    </div>
+    <ol class="paradas" hidden>${v.paradas.map((p, n) => `
+      <li><span>${n + 1}</span><span>${esc(p.nombre || p.cliente)}</span>
+      <span class="${p.fuera_de_horario ? "tarde" : ""}">${esc(p.llegada)}</span></li>`).join("")}</ol>`;
+  t.addEventListener("click", () => enfocar(t, grupo));
+  return t;
+}
+
+function tarjetaSinRutear(lista, grupo) {
+  const t = document.createElement("article");
+  t.className = "tarjeta sin-rutear";
+  const pal = lista.reduce((a, p) => a + p.pallets, 0);
+  t.innerHTML = `<h3>Sin rutear <span class="etiqueta">${lista.length}</span></h3>
+    <div class="zona">${num(pal)} pallets que no entran en la flota del día</div>
+    <ol class="paradas" hidden>${lista.map((p) => `<li><span>×</span><span>${esc(p.nombre || p.cliente)}</span><span>${num(p.pallets, 2)}</span></li>`).join("")}</ol>`;
+  t.addEventListener("click", () => enfocar(t, grupo));
+  return t;
+}
+
+function enfocar(t, grupo) {
+  const activa = t.classList.contains("activa");
+  document.querySelectorAll(".tarjeta").forEach((x) => { x.classList.remove("activa"); x.querySelector(".paradas").hidden = true; });
+  capas.forEach((l) => l.addTo(mapa));
+  if (activa) return;
+  t.classList.add("activa");
+  t.querySelector(".paradas").hidden = false;
+  capas.forEach((l) => { if (l !== grupo) l.remove(); });
+  const b = L.latLngBounds([DEPOSITO]);
+  grupo.eachLayer((l) => l.getLatLng && b.extend(l.getLatLng()));
+  mapa.fitBounds(b, { padding: [30, 30] });
+}
+
+function descargarCsv() {
+  if (!corridaActual?.csv) return;
+  const blob = new Blob(["\ufeff" + corridaActual.csv], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `lotoros-${corridaActual.fecha}-${corridaActual.modo}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}

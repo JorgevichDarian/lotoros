@@ -26,7 +26,7 @@ sys.path.insert(0, str(RAIZ))
 
 from motor.correr import correr  # noqa: E402
 from motor.fuentes import beway, clientes as fclientes, flota  # noqa: E402
-from motor.salida import csv_rutas  # noqa: E402
+from motor.salida import csv_rutas, rutas_dict  # noqa: E402
 
 CFG = json.loads((RAIZ / "config" / "google.json").read_text())
 DRIVE = "https://www.googleapis.com/drive/v3/files"
@@ -157,7 +157,8 @@ def main() -> None:
     corrida = f"{a.fecha:%Y-%m-%d}-{a.modo}-{os.environ.get('GITHUB_RUN_ID', 'local')}"
     g.guardar("corridas", corrida, {
         "fecha": f"{a.fecha:%Y-%m-%d}", "modo": a.modo, "creada": dt.datetime.now(dt.timezone.utc),
-        "resumen": resumen, "csv": csv_rutas(res), "avisos": (av1 + av_cli + c.avisos)[:300],
+        "resumen": resumen, "csv": csv_rutas(res),
+        **rutas_dict(res, {k: v.nombre for k, v in clientes.items()}), "avisos": (av1 + av_cli + c.avisos)[:300],
     })
     # Solo totales en el log (repo público).
     print(f"Corrida guardada en Firestore: corridas/{corrida}")

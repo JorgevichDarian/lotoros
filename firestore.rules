@@ -1,0 +1,21 @@
+rules_version = '2';
+// Reglas de Firestore de LoToROS. La web solo lee, y solo con una cuenta de Google habilitada
+// en usuarios/{email}. Las corridas las escribe GitHub Actions con la cuenta de servicio (IAM),
+// que no pasa por estas reglas.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function habilitado() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/usuarios/$(request.auth.token.email));
+    }
+    match /corridas/{id} {
+      allow read: if habilitado();
+    }
+    match /usuarios/{email} {
+      allow read: if request.auth != null && request.auth.token.email == email;
+    }
+    match /{otro=**} {
+      allow read, write: if false;
+    }
+  }
+}
