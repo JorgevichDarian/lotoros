@@ -9,10 +9,9 @@ import argparse
 import json
 from datetime import date
 
-from . import armar, matriz
+from .correr import correr
 from .fuentes import beway, flota
 from .modelos import Cliente
-from .ruteo import Opciones, asignar_zonas, dividir_grandes, resolver
 from .salida import csv_rutas, resumen
 
 
@@ -31,22 +30,11 @@ def main() -> None:
     pedidos, av1 = beway.leer(open(a.beway, encoding="utf-8").read())
     clientes = {k: Cliente(**v) for k, v in json.load(open(a.clientes)).items()}
     camiones, ventanas = flota.leer(a.flota)
-    sv = armar.necesita_segunda_vuelta(pedidos, camiones)
-    paradas, av2 = armar.paradas_del_dia(pedidos, clientes, ventanas, {}, zona_de=armar.zona_por_bloques())
-    vehiculos = armar.vehiculos_del_dia(camiones, a.fecha, {}, sv)
-    paradas = dividir_grandes(paradas, vehiculos)
-    dep = (armar.region()["deposito"]["lat"], armar.region()["deposito"]["lng"])
-    pts = [dep] + [(p.lat, p.lng) for p in paradas]
-    dur, dist = matriz.osrm(a.osrm, pts) if a.osrm else matriz.linea_recta(pts)
-    permitidos, av3 = asignar_zonas(paradas, vehiculos, dep)
-    r = armar.reglas()
-    op = Opciones(modo=a.modo, segundos_busqueda=a.segundos,
-                  penalidad_cruce_rio_s=r["penalidad_cruce_rio_seg"],
-                  tiempo_en_ruta_ideal_s=r["tiempo_en_ruta_ideal_min"] * 60)
-    res = resolver(paradas, vehiculos, dep, dur, dist, permitidos, op)
-    print(f"Pedidos: {len(pedidos)} clientes, {sum(p.pallets for p in pedidos.values()):.1f} pallets; "
-          f"flota: {sum(c.pallets for c in camiones if c.disponible):g} pallets; segunda vuelta: {'sí' if sv else 'no'}")
-    for x in (av1 + av2 + av3)[:15]:
+    c = correr(pedidos, clientes, camiones, ventanas, a.fecha, a.osrm, a.modo, a.segundos)
+    res = c.resultado
+    print(f"Pedidos: {c.pedidos_clientes} clientes, {c.pedidos_pallets:.1f} pallets; "
+          f"flota: {c.flota_pallets:g} pallets; segunda vuelta: {'sí' if c.segunda_vuelta else 'no'}")
+    for x in (av1 + c.avisos)[:15]:
         print("aviso:", x)
     print(resumen(res))
     if a.csv:

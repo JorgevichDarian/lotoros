@@ -1,0 +1,158 @@
+"""Corrida de ruteo en GitHub Actions.
+
+Lee las fuentes de Drive con la cuenta de servicio (sin claves), rutea con OSRM local y guarda
+el resultado completo en Firestore (corridas/{id}). El repo es público: en el log solo se
+imprimen totales, nunca clientes, patentes ni choferes.
+
+    python scripts/ruteo_actions.py --fecha 2026-12-22 [--modo todos] [--osrm http://localhost:5000]
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import io
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import google.auth
+import google.auth.transport.requests
+import requests
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+
+from motor.correr import correr  # noqa: E402
+from motor.fuentes import beway, clientes as fclientes, flota  # noqa: E402
+from motor.salida import csv_rutas  # noqa: E402
+
+CFG = json.loads((RAIZ / "config" / "google.json").read_text())
+DRIVE = "https://www.googleapis.com/drive/v3/files"
+ALCANCES = ["https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/spreadsheets.readonly",
+            "https://www.googleapis.com/auth/datastore"]
+
+
+class Google:
+    def __init__(self) -> None:
+        self.cred, _ = google.auth.default(scopes=ALCANCES)
+
+    def _h(self) -> dict:
+        if not self.cred.valid:
+            self.cred.refresh(google.auth.transport.requests.Request())
+        return {"Authorization": f"Bearer {self.cred.token}"}
+
+    def buscar(self, q: str) -> list[dict]:
+        r = requests.get(DRIVE, headers=self._h(), timeout=60, params={
+            "q": q + " and trashed = false", "orderBy": "modifiedTime desc", "pageSize": 20,
+            "fields": "files(id,name,modifiedTime)", "supportsAllDrives": "true",
+            "includeItemsFromAllDrives": "true"})
+        r.raise_for_status()
+        return r.json().get("files", [])
+
+    def bajar(self, file_id: str) -> bytes:
+        r = requests.get(f"{DRIVE}/{file_id}", headers=self._h(), timeout=120,
+                         params={"alt": "media", "supportsAllDrives": "true"})
+        if r.status_code == 404:
+            raise SystemExit(f"La cuenta de servicio no ve el archivo {file_id}: falta compartirlo.")
+        r.raise_for_status()
+        return r.content
+
+    def hoja(self, sheet_id: str, rango: str) -> list[list]:
+        r = requests.get(f"https://sheets.googleapis.com/v4/spreadsheets/{sheet_id}/values/{rango}",
+                         headers=self._h(), timeout=120, params={"valueRenderOption": "UNFORMATTED_VALUE"})
+        r.raise_for_status()
+        return r.json().get("values", [])
+
+    def guardar(self, coleccion: str, doc: str, campos: dict) -> None:
+        def valor(v):
+            if isinstance(v, bool):
+                return {"booleanValue": v}
+            if isinstance(v, int):
+                return {"integerValue": str(v)}
+            if isinstance(v, float):
+                return {"doubleValue": v}
+            if isinstance(v, dt.datetime):
+                return {"timestampValue": v.isoformat()}
+            if isinstance(v, list):
+                return {"arrayValue": {"values": [valor(x) for x in v]}}
+            if isinstance(v, dict):
+                return {"mapValue": {"fields": {k: valor(x) for k, x in v.items()}}}
+            return {"stringValue": str(v)}
+        url = (f"https://firestore.googleapis.com/v1/projects/{CFG['proyecto']}/databases/(default)"
+               f"/documents/{coleccion}/{doc}")
+        r = requests.patch(url, headers=self._h(), timeout=60,
+                           json={"fields": {k: valor(v) for k, v in campos.items()}})
+        if not r.ok:
+            raise SystemExit(f"Firestore respondió {r.status_code} al guardar la corrida.")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--fecha", required=True, type=dt.date.fromisoformat)
+    ap.add_argument("--modo", default="todos", choices=["todos", "ocupacion"])
+    ap.add_argument("--osrm", default="http://localhost:5000")
+    ap.add_argument("--segundos", type=int, default=120)
+    ap.add_argument("--beway", help="ID del archivo BeWay en Drive (si no, el .txt más nuevo de la carpeta LoToROS)")
+    ap.add_argument("--flota", help="ID del xlsx de flota (si no, se busca por nombre con la fecha)")
+    a = ap.parse_args()
+    g = Google()
+    fuentes = CFG["fuentes"]
+
+    if a.beway:
+        bid = a.beway
+    else:
+        f = g.buscar(f"'{fuentes['carpeta']}' in parents and name contains '.txt'")
+        if not f:
+            raise SystemExit("No hay archivo BeWay (.txt) en la carpeta LoToROS.")
+        bid = f[0]["id"]
+    pedidos, av1 = beway.leer(g.bajar(bid).decode("utf-8", errors="replace"))
+
+    clientes, av_cli = fclientes.leer(g.hoja(fuentes["clientes"], fuentes.get("clientes_pestana", "Hoja 1")))
+
+    if a.flota:
+        fid = a.flota
+    else:
+        nombre = f"Disponibilidad Flota - Logistica Total - {a.fecha:%Y.%m.%d}"
+        f = g.buscar(f"name contains '{nombre}'")
+        if not f:
+            raise SystemExit(f"La cuenta de servicio no encuentra '{nombre}.xlsx': falta el archivo o compartirlo.")
+        fid = f[0]["id"]
+    with tempfile.NamedTemporaryFile(suffix=".xlsx") as tmp:
+        tmp.write(g.bajar(fid))
+        tmp.flush()
+        camiones, ventanas = flota.leer(tmp.name)
+
+    c = correr(pedidos, clientes, camiones, ventanas, a.fecha, a.osrm, a.modo, a.segundos)
+    res = c.resultado
+    rut = sum(len(r.visitas) for r in res.rutas)
+    pal = sum(r.pallets for r in res.rutas)
+    km = [r.distancia_m / 1000 for r in res.rutas]
+    ocup = [r.ocupacion for r in res.rutas]
+    resumen = {
+        "pedidos_clientes": c.pedidos_clientes, "pedidos_pallets": round(c.pedidos_pallets, 1),
+        "flota_pallets": c.flota_pallets, "segunda_vuelta": c.segunda_vuelta, "matriz": c.matriz,
+        "viajes": len(res.rutas), "paradas_ruteadas": rut, "pallets_ruteados": round(pal, 1),
+        "paradas_sin_rutear": len(res.sin_rutear),
+        "pallets_sin_rutear": round(sum(p.pallets for p, _ in res.sin_rutear), 1),
+        "km_min": round(min(km), 1) if km else 0, "km_max": round(max(km), 1) if km else 0,
+        "km_total": round(sum(km), 1),
+        "ocupacion_media": round(sum(ocup) / len(ocup), 3) if ocup else 0,
+        "fuera_de_horario": sum(v.fuera_de_horario for r in res.rutas for v in r.visitas),
+    }
+    corrida = f"{a.fecha:%Y-%m-%d}-{a.modo}-{os.environ.get('GITHUB_RUN_ID', 'local')}"
+    g.guardar("corridas", corrida, {
+        "fecha": f"{a.fecha:%Y-%m-%d}", "modo": a.modo, "creada": dt.datetime.now(dt.timezone.utc),
+        "resumen": resumen, "csv": csv_rutas(res), "avisos": (av1 + av_cli + c.avisos)[:300],
+    })
+    # Solo totales en el log (repo público).
+    print(f"Corrida guardada en Firestore: corridas/{corrida}")
+    for k, v in resumen.items():
+        print(f"  {k}: {v}")
+    print(f"  avisos: {len(av1) + len(av_cli) + len(c.avisos)}")
+
+
+if __name__ == "__main__":
+    main()

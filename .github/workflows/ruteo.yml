@@ -1,0 +1,78 @@
+name: ruteo
+
+# Corre el ruteo de un día: fuentes de Drive, OSRM con el mapa de la release "mapa-osrm",
+# resultado completo en Firestore (corridas/{id}). En el log solo quedan totales.
+on:
+  workflow_dispatch:
+    inputs:
+      fecha:
+        description: "Día de reparto (AAAA-MM-DD)"
+        required: true
+      modo:
+        description: "todos = salen todos los camiones · ocupacion = ocupación máxima"
+        type: choice
+        options: [todos, ocupacion]
+        default: todos
+      segundos:
+        description: "Segundos de búsqueda de OR-Tools"
+        default: "120"
+      beway:
+        description: "ID del archivo BeWay en Drive (vacío = el .txt más nuevo de la carpeta LoToROS)"
+        required: false
+      flota:
+        description: "ID del xlsx de flota (vacío = se busca por nombre con la fecha)"
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ruteo-${{ inputs.fecha }}
+  cancel-in-progress: false
+
+jobs:
+  rutear:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - id: cfg
+        run: |
+          echo "provider=$(jq -r .wif_provider config/google.json)" >> "$GITHUB_OUTPUT"
+          echo "sa=$(jq -r .cuenta_servicio config/google.json)" >> "$GITHUB_OUTPUT"
+          echo "imagen=$(jq -r .osrm_imagen config/region.json)" >> "$GITHUB_OUTPUT"
+      - name: Levantar OSRM con el mapa publicado
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p work
+          gh release download mapa-osrm --pattern mapa-osrm.tar.gz --dir work
+          tar -C work -xzf work/mapa-osrm.tar.gz
+          docker run -d --name osrm -p 5000:5000 -v "$PWD/work:/data" "${{ steps.cfg.outputs.imagen }}" \
+            osrm-routed --algorithm mld --max-table-size 2000 /data/altovalle.osrm
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ steps.cfg.outputs.provider }}
+          service_account: ${{ steps.cfg.outputs.sa }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Esperar OSRM
+        run: |
+          for i in $(seq 1 30); do curl -sf "http://localhost:5000/nearest/v1/driving/-68.10383,-38.88966" >/dev/null && exit 0; sleep 2; done
+          docker logs osrm | tail -20; exit 1
+      - name: Rutear
+        env:
+          FECHA: ${{ inputs.fecha }}
+          MODO: ${{ inputs.modo }}
+          SEGUNDOS: ${{ inputs.segundos }}
+          BEWAY: ${{ inputs.beway }}
+          FLOTA: ${{ inputs.flota }}
+        run: |
+          args=(--fecha "$FECHA" --modo "$MODO" --segundos "$SEGUNDOS")
+          [ -n "$BEWAY" ] && args+=(--beway "$BEWAY")
+          [ -n "$FLOTA" ] && args+=(--flota "$FLOTA")
+          python scripts/ruteo_actions.py "${args[@]}"

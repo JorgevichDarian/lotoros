@@ -1,5 +1,10 @@
 {
   "proyecto": "lotoros-c0308",
   "wif_provider": "projects/660260348052/locations/global/workloadIdentityPools/github/providers/lotoros-repo",
-  "cuenta_servicio": "lotoros-actions@lotoros-c0308.iam.gserviceaccount.com"
+  "cuenta_servicio": "lotoros-actions@lotoros-c0308.iam.gserviceaccount.com",
+  "fuentes": {
+    "carpeta": "1NU-T3U_9xrprfjEjiqjGavaUc9f0oKER",
+    "clientes": "1o6Y0is6NK0BTW0z4Gj5coFKQ_3SFc9ZYArQYoaERDio",
+    "clientes_pestana": "Hoja 1"
+  }
 }

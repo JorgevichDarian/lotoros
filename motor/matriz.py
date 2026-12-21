@@ -8,7 +8,8 @@ from .geo import haversine_m
 
 def osrm(base: str, puntos: list[tuple[float, float]]) -> tuple[list[list[int]], list[list[int]]]:
     """puntos = [(lat, lng)]. Devuelve (segundos, metros) enteros."""
-    coords = ";".join(f"{lng:.6f},{lat:.6f}" for lat, lng in puntos)
+    from urllib.parse import quote
+    coords = "polyline(" + quote(polilinea(puntos), safe="") + ")"
     r = requests.get(f"{base}/table/v1/driving/{coords}", params={"annotations": "duration,distance"}, timeout=300)
     r.raise_for_status()
     data = r.json()
@@ -25,3 +26,19 @@ def linea_recta(puntos: list[tuple[float, float]], kmh: float = 30.0, factor: fl
     dist = [[int(haversine_m(a[0], a[1], b[0], b[1]) * factor) for b in puntos] for a in puntos]
     dur = [[int(d / (kmh / 3.6)) for d in fila] for fila in dist]
     return dur, dist
+
+
+def polilinea(puntos: list[tuple[float, float]]) -> str:
+    """Codifica [(lat, lng)] en el formato polyline de Google (precisión 1e-5), que OSRM acepta
+    como polyline(...) y acorta mucho la URL cuando hay cientos de puntos."""
+    out, plat, plng = [], 0, 0
+    for lat, lng in puntos:
+        ilat, ilng = round(lat * 1e5), round(lng * 1e5)
+        for d in (ilat - plat, ilng - plng):
+            v = ~(d << 1) if d < 0 else d << 1
+            while v >= 0x20:
+                out.append(chr((0x20 | (v & 0x1F)) + 63))
+                v >>= 5
+            out.append(chr(v + 63))
+        plat, plng = ilat, ilng
+    return "".join(out)
