@@ -29,7 +29,7 @@ OpenStreetMap.
 
 | Secreto | Para qué |
 | --- | --- |
-| `GCP_SA_KEY` | Cuenta de servicio de solo lectura de Sheets y Drive, y escritura en Firestore `lotoros` |
+| (ninguno para Google) | Actions entra a Google Cloud sin claves, por federación de identidad (`config/google.json`, `scripts/wif.sh`) |
 | `LOTODELIVER_RO_EMAIL` / `LOTODELIVER_RO_PASSWORD` | Usuario de solo lectura del Firebase de LoToDeliver (demoras) |
 | `LOTODELIVER_FIREBASE_API_KEY` | API key web de LoToDeliver, para el login de ese usuario |
 

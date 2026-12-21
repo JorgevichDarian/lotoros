@@ -1,0 +1,28 @@
+name: conexion
+
+# Prueba que Actions entra a Google Cloud sin claves (federación de identidad).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: cfg
+        run: |
+          echo "provider=$(jq -r .wif_provider config/google.json)" >> "$GITHUB_OUTPUT"
+          echo "sa=$(jq -r .cuenta_servicio config/google.json)" >> "$GITHUB_OUTPUT"
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ steps.cfg.outputs.provider }}
+          service_account: ${{ steps.cfg.outputs.sa }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q google-auth requests
+      - run: python scripts/probar_conexion.py

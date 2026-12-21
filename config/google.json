@@ -1,0 +1,5 @@
+{
+  "proyecto": "lotoros-c0308",
+  "wif_provider": "projects/660260348052/locations/global/workloadIdentityPools/github/providers/lotoros-repo",
+  "cuenta_servicio": "lotoros-actions@lotoros-c0308.iam.gserviceaccount.com"
+}
