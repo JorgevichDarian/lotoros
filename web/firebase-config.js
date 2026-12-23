@@ -8,3 +8,8 @@ export const firebaseConfig = {
   messagingSenderId: "660260348052",
   appId: "1:660260348052:web:4161b41cb28f7582151481",
 };
+
+// URL de la aplicación web de Apps Script que lanza las corridas (apps-script/puente.gs).
+// Es pública a propósito: el script solo actúa con el login de un usuario habilitado.
+// Vacía = el botón abre la página del workflow en GitHub.
+export const puenteUrl = "";

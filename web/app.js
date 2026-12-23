@@ -3,7 +3,7 @@ import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signO
   from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 import { getFirestore, collection, query, orderBy, limit, getDocs, doc, getDoc }
   from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
-import { firebaseConfig } from "./firebase-config.js";
+import { firebaseConfig, puenteUrl } from "./firebase-config.js";
 
 const DEPOSITO = [-38.88966, -68.10383];
 const COLORES = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#17becf", "#8c564b", "#e377c2",
@@ -25,6 +25,8 @@ $("entrar").addEventListener("click", () => signInWithPopup(auth, new GoogleAuth
 $("salir").addEventListener("click", () => signOut(auth));
 $("corrida").addEventListener("change", (e) => cargarCorrida(e.target.value));
 $("csv").addEventListener("click", descargarCsv);
+$("optimizar").addEventListener("click", abrirOptimizar);
+$("formOptimizar").addEventListener("submit", lanzarCorrida);
 $("verZonas").addEventListener("change", (e) => {
   if (!capaZonas) return;
   if (e.target.checked) capaZonas.addTo(mapa); else capaZonas.remove();
@@ -224,4 +226,72 @@ function descargarCsv() {
   a.download = `lotoros-${corridaActual.fecha}-${corridaActual.modo}.csv`;
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+// ------------------------------------------------------------ botón "Optimizar rutas"
+const REPO = "JorgevichDarian/lotoros";
+const PAGINA_WORKFLOW = `https://github.com/${REPO}/actions/workflows/ruteo.yml`;
+
+function abrirOptimizar() {
+  const manana = new Date(Date.now() + 86400000);
+  const local = new Date(manana.getTime() - manana.getTimezoneOffset() * 60000);
+  if (!$("optFecha").value) $("optFecha").value = local.toISOString().slice(0, 10);
+  $("optEstado").textContent = puenteUrl ? "" : "Todavía no está conectado el lanzador: se abre GitHub para correrlo desde ahí.";
+  $("optLanzar").disabled = false;
+  $("dlgOptimizar").showModal();
+}
+
+async function lanzarCorrida(ev) {
+  if (ev.submitter?.value !== "ok") return;
+  ev.preventDefault();
+  const fecha = $("optFecha").value, modo = $("optModo").value;
+  if (!puenteUrl) {
+    window.open(PAGINA_WORKFLOW, "_blank", "noopener");
+    $("dlgOptimizar").close();
+    return;
+  }
+  $("optLanzar").disabled = true;
+  $("optEstado").textContent = "Enviando…";
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    // text/plain evita la consulta previa CORS, que Apps Script no responde
+    const r = await fetch(puenteUrl, { method: "POST", headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ idToken, fecha, modo }) });
+    const res = await r.json();
+    if (!res.ok) throw new Error(res.error || "No se pudo lanzar la corrida");
+    $("dlgOptimizar").close();
+    esperarCorrida(fecha);
+  } catch (e) {
+    $("optEstado").textContent = e.message || String(e);
+    $("optLanzar").disabled = false;
+  }
+}
+
+// El cálculo tarda unos 5 minutos. Se mira el estado en la API pública de GitHub (el repo es
+// público y la respuesta solo trae el estado) y al terminar se recarga la lista de corridas.
+async function esperarCorrida(fecha) {
+  const aviso = document.createElement("span");
+  aviso.className = "calculando";
+  $("controles").prepend(aviso);
+  const desde = Date.now() - 60000;
+  const textos = { queued: "en cola", in_progress: "calculando", waiting: "en cola", requested: "en cola", pending: "en cola" };
+  for (let i = 0; i < 80; i++) {
+    try {
+      const r = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/ruteo.yml/runs?per_page=3&event=workflow_dispatch`);
+      const run = (await r.json()).workflow_runs?.find((x) => Date.parse(x.created_at) >= desde);
+      if (run?.status === "completed") {
+        aviso.remove();
+        if (run.conclusion === "success") { await listarCorridas(); return; }
+        alertar(`La corrida del ${fecha} falló. Revisá el detalle en GitHub.`);
+        return;
+      }
+      aviso.textContent = `Optimizando ${fecha}: ${run ? textos[run.status] || run.status : "en cola"}…`;
+    } catch { aviso.textContent = `Optimizando ${fecha}…`; }
+    await new Promise((ok) => setTimeout(ok, 15000));
+  }
+  aviso.textContent = "La corrida sigue en curso: recargá la página en unos minutos.";
+}
+
+function alertar(texto) {
+  $("totales").prepend(Object.assign(document.createElement("p"), { className: "error", textContent: texto }));
 }

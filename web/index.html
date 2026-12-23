@@ -11,6 +11,7 @@
   <header class="barra">
     <div class="marca"><span class="logo">LoToROS</span><span class="sub">Ruteo · Logística Total</span></div>
     <div class="controles" id="controles" hidden>
+      <button id="optimizar" class="btn">Optimizar rutas</button>
       <label>Corrida
         <select id="corrida"></select>
       </label>
@@ -29,6 +30,25 @@
       <p id="error" class="error" hidden></p>
     </div>
   </section>
+
+  <dialog id="dlgOptimizar" class="dialogo">
+    <form method="dialog" id="formOptimizar">
+      <h2>Optimizar rutas</h2>
+      <p class="ayuda">Usa el último BeWay subido a la carpeta LoToROS y la planilla de flota del día.</p>
+      <label>Día de reparto <input type="date" id="optFecha" required></label>
+      <label>Modo
+        <select id="optModo">
+          <option value="todos">Salen todos</option>
+          <option value="ocupacion">Ocupación máxima</option>
+        </select>
+      </label>
+      <p id="optEstado" class="ayuda"></p>
+      <div class="acciones">
+        <button value="cancelar" class="btn btn-sec" formnovalidate>Cerrar</button>
+        <button value="ok" id="optLanzar" class="btn">Calcular</button>
+      </div>
+    </form>
+  </dialog>
 
   <main id="app" class="app" hidden>
     <aside class="lateral">

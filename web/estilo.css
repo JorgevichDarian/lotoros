@@ -56,3 +56,11 @@ html, body { margin: 0; height: 100%; color: var(--texto); background: var(--fon
 .frec { color: var(--alerta); font-weight: 600; }
 .num.frec-num { border-color: #f79009; box-shadow: 0 0 0 2px #f79009; }
 .paradas small { color: var(--suave); font-weight: 400; }
+
+.dialogo { border: 1px solid var(--borde); border-radius: 12px; padding: 20px 24px; min-width: 320px; }
+.dialogo h2 { margin: 0 0 6px; color: var(--acento); font-size: 18px; }
+.dialogo label { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-size: 14px; }
+.dialogo input, .dialogo select { font: inherit; padding: 6px; }
+.dialogo .ayuda { font-size: 13px; color: #555; margin: 4px 0; }
+.dialogo .acciones { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.calculando { font-size: 13px; color: var(--acento); }
