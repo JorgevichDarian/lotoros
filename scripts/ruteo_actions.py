@@ -28,7 +28,7 @@ from motor import frecuencia  # noqa: E402
 from motor import armar, matriz  # noqa: E402
 from motor.correr import correr  # noqa: E402
 from motor.fuentes import beway, clientes as fclientes, flota, kml  # noqa: E402
-from motor.salida import csv_rutas, rutas_dict  # noqa: E402
+from motor.salida import cruces, csv_rutas, rutas_dict  # noqa: E402
 
 CFG = json.loads((RAIZ / "config" / "google.json").read_text())
 DRIVE = "https://www.googleapis.com/drive/v3/files"
@@ -179,6 +179,7 @@ def main() -> None:
             v["geometria"] = ""
             sin_geo += 1
     resumen["viajes_sin_recorrido"] = sin_geo
+    resumen["cruces_entre_camiones"] = cruces(res.rutas)
     resumen["con_ventana"] = sum(1 for v in rutas["viajes"] for p in v["paradas"] if p.get("horario"))
     corrida = f"{a.fecha:%Y-%m-%d}-{a.modo}-{os.environ.get('GITHUB_RUN_ID', 'local')}"
     g.guardar("corridas", corrida, {

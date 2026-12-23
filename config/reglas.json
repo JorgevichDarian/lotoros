@@ -104,7 +104,8 @@
   "recarga": {
     "max_clientes": 4,
     "ocupacion_ideal": 0.6,
-    "cliente_con_horario_hasta_desde": "15:00",
-    "nota": "La jornada total con recarga es jornada_max_con_segunda_vuelta_min (660 = 11 h)."
-  }
+    "nota": "Hasta 4 clientes del sector de su camión; ideal 60%. Los clientes de volumen pueden ir acá; los supermercados no. Jornada total 11 h (jornada_max_con_segunda_vuelta_min)."
+  },
+  "usar_ventanas_en_ruteo": false,
+  "bloque_grados": 0.018
 }

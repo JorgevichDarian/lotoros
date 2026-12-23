@@ -18,7 +18,7 @@ from .geo import haversine_m
 P = 100  # escala de pallets
 CORTE_SECTOR_KM = 25.0  # salto que corta el sector de un camión (p. ej. de Neuquén a Chañar)
 CELDA_SIN_ZONA = 0.06
-RECARGA_CUALQUIER_ZONA = True
+RECARGA_CUALQUIER_ZONA = False  # True rutea algunos clientes más pero cruza recorridos
 LOCALIDAD_LEJANA_KM = 15.0  # zonas a más de esto del depósito se reparten primero
 VECINOS_POR_SECTOR = 0  # camiones vecinos que también pueden tomar un bloque (1 o 2 rutearon menos clientes)
 
@@ -63,6 +63,8 @@ class Opciones:
     segundos_busqueda: int = 60
     penalidad_cruce_rio_s: int = 3600
     penalidad_fuera_horario_por_s: int = 1
+    usar_ventanas: bool = False  # Darian 23/12: el horario del cliente no arma la ruta, solo se muestra
+    prioridad_supermercado: float = 3.0  # multiplica la penalidad por dejar afuera a un supermercado
     penalidad_sin_rutear: int = 10_000_000
     costo_fijo_ocupacion: int = 500_000
     recarga_ocupacion_min: float = 0.6
@@ -145,7 +147,8 @@ def zona_base(z: str | None) -> str:
     return (z or "").split("·")[0]
 
 
-def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tuple[float, float]) -> tuple[dict[str, set[int]], list[str]]:
+def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tuple[float, float],
+                  usar_ventanas: bool = False) -> tuple[dict[str, set[int]], list[str]]:
     """Fase 1. Devuelve, por parada, el conjunto de índices de vehículos permitidos.
 
     - Zonas cargadas en la planilla para un camión: solo ese camión (o esos camiones).
@@ -205,7 +208,9 @@ def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tu
         else:
             permitidos[p.id] = base
         if vehiculos and any(v.vuelta == 2 for v in vehiculos):
-            if not recibe_a_la_tarde(p):
+            # supermercados siempre en el primer viaje; con ventanas, la recarga solo lleva a
+            # quien recibe a la tarde
+            if p.tipo == "supermercado" or (usar_ventanas and not recibe_a_la_tarde(p)):
                 permitidos[p.id] = {i for i in permitidos[p.id] if vehiculos[i].vuelta == 1}
     return permitidos, avisos
 
@@ -461,12 +466,13 @@ def resolver(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tuple[f
 
     for j, p in enumerate(paradas, start=1):
         ix = mgr.NodeToIndex(j)
-        rt.AddDisjunction([ix], op.penalidad_sin_rutear)
+        pen = op.penalidad_sin_rutear * (op.prioridad_supermercado if p.tipo == "supermercado" else 1)
+        rt.AddDisjunction([ix], int(pen))
         perm = permitidos.get(p.id)
         if perm is not None and len(perm) < nv:
             # -1 = no atendida (la disyunción la penaliza); SetAllowedVehiclesForIndex falla en algunas versiones
             rt.VehicleVar(ix).SetValues([-1] + sorted(perm))
-        if p.ventana:
+        if p.ventana and op.usar_ventanas:
             tiempo.SetCumulVarSoftLowerBound(ix, p.ventana[0], op.penalidad_fuera_horario_por_s)
             tiempo.SetCumulVarSoftUpperBound(ix, p.ventana[1], op.penalidad_fuera_horario_por_s)
 

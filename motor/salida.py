@@ -72,3 +72,23 @@ def rutas_dict(res: Resultado, nombres: dict[str, str] | None = None) -> dict:
         })
     return {"viajes": viajes,
             "sin_rutear": [parada(p, {"motivo": m}) for p, m in res.sin_rutear]}
+
+
+def _ccw(a, b, c) -> bool:
+    return (c[1] - a[1]) * (b[0] - a[0]) > (b[1] - a[1]) * (c[0] - a[0])
+
+
+def cruces(rutas) -> int:
+    """Cantidad de cruces entre tramos de camiones distintos (en línea recta, sin contar las
+    idas y vueltas al depósito). Sirve para medir si los repartos se pisan."""
+    segs = []
+    for k, r in enumerate(rutas):
+        pts = [(v.parada.lat, v.parada.lng) for v in r.visitas]
+        segs += [(k, a, b) for a, b in zip(pts, pts[1:])]
+    n = 0
+    for i in range(len(segs)):
+        ki, a, b = segs[i]
+        for kj, c, d in segs[i + 1:]:
+            if ki != kj and _ccw(a, c, d) != _ccw(b, c, d) and _ccw(a, b, c) != _ccw(a, b, d):
+                n += 1
+    return n

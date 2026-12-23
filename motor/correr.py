@@ -25,19 +25,21 @@ def correr(pedidos: dict[str, PedidoCliente], clientes: dict[str, Cliente], cami
            modo: str = "todos", segundos: int = 60, zonas=None) -> Corrida:
     """zonas: lista de kml.Zona (capa "Zonas de reparto"); sin ellas, bloques de ~2 km."""
     sv = armar.necesita_segunda_vuelta(pedidos, camiones)
-    paradas, av2 = armar.paradas_del_dia(pedidos, clientes, ventanas, {}, zona_de=armar.zona_por_poligonos(zonas) if zonas else armar.zona_por_bloques())
+    paradas, av2 = armar.paradas_del_dia(pedidos, clientes, ventanas, {}, zona_de=armar.zona_por_poligonos(zonas, float(armar.reglas().get("bloque_grados", 0.018))) if zonas else armar.zona_por_bloques())
     vehiculos = armar.vehiculos_del_dia(camiones, fecha, {}, sv)
     paradas = dividir_grandes(paradas, vehiculos)
     reg = armar.region()["deposito"]
     dep = (reg["lat"], reg["lng"])
     pts = [dep] + [(p.lat, p.lng) for p in paradas]
     dur, dist = matriz.osrm(osrm, pts) if osrm else matriz.linea_recta(pts)
-    permitidos, av3 = asignar_zonas(paradas, vehiculos, dep)
     r = armar.reglas()
+    usar_ventanas = bool(r.get("usar_ventanas_en_ruteo", False))
+    permitidos, av3 = asignar_zonas(paradas, vehiculos, dep, usar_ventanas)
     op = Opciones(modo=modo, segundos_busqueda=segundos,
                   penalidad_cruce_rio_s=r["penalidad_cruce_rio_seg"],
                   tiempo_en_ruta_ideal_s=r["tiempo_en_ruta_ideal_min"] * 60,
-                  recarga_ocupacion_min=r.get("recarga", {}).get("ocupacion_ideal", 0.6))
+                  recarga_ocupacion_min=r.get("recarga", {}).get("ocupacion_ideal", 0.6),
+                  usar_ventanas=usar_ventanas)
     res = resolver(paradas, vehiculos, dep, dur, dist, permitidos, op)
     return Corrida(res, len(pedidos), sum(p.pallets for p in pedidos.values()),
                    sum(c.pallets for c in camiones if c.disponible), sv,
