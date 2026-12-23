@@ -482,124 +482,87 @@ def resolver(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tuple[f
     nv = len(vehiculos)
     if nv == 0:
         return Resultado([], [(p, "no hay camiones disponibles") for p in paradas], [])
+    mgr = pywrapcp.RoutingIndexManager(n, nv, 0)
+    rt = pywrapcp.RoutingModel(mgr)
+
     servicio = [0] + [int(p.servicio_min * 60) for p in paradas]
+    lado = [None] + [p.lado for p in paradas]
 
-    def construir(fijos: dict[int, int | None] | None, solo_super: bool = False):
-        """fijos: nodo -> camión obligatorio, o None para dejarlo afuera (etapa de supermercados)."""
-        mgr = pywrapcp.RoutingIndexManager(n, nv, 0)
-        rt = pywrapcp.RoutingModel(mgr)
+    def costo(i, j):
+        a, b = mgr.IndexToNode(i), mgr.IndexToNode(j)
+        c = dur[a][b]
+        if a and b and lado[a] != lado[b]:
+            c += op.penalidad_cruce_rio_s
+        return c
 
-        servicio = [0] + [int(p.servicio_min * 60) for p in paradas]
-        lado = [None] + [p.lado for p in paradas]
+    rt.SetArcCostEvaluatorOfAllVehicles(rt.RegisterTransitCallback(costo))
 
-        def costo(i, j):
-            a, b = mgr.IndexToNode(i), mgr.IndexToNode(j)
-            c = dur[a][b]
-            if a and b and lado[a] != lado[b]:
-                c += op.penalidad_cruce_rio_s
-            return c
+    def transito(i, j):
+        a, b = mgr.IndexToNode(i), mgr.IndexToNode(j)
+        return dur[a][b] + servicio[a]
 
-        rt.SetArcCostEvaluatorOfAllVehicles(rt.RegisterTransitCallback(costo))
+    t_cb = rt.RegisterTransitCallback(transito)
+    rt.AddDimension(t_cb, 24 * 3600, 24 * 3600, False, "tiempo")
+    tiempo = rt.GetDimensionOrDie("tiempo")
 
-        def transito(i, j):
-            a, b = mgr.IndexToNode(i), mgr.IndexToNode(j)
-            return dur[a][b] + servicio[a]
+    pal = [0] + [int(round(p.pallets * P)) for p in paradas]
+    rt.AddDimensionWithVehicleCapacity(
+        rt.RegisterUnaryTransitCallback(lambda i: pal[mgr.IndexToNode(i)]), 0,
+        [int(v.pallets * P) for v in vehiculos], True, "pallets")
+    # varias partes del mismo cliente en un camión cuentan como un solo cliente
+    primera = {}
+    cuenta = [0]
+    for p in paradas:
+        cuenta.append(0 if p.cliente in primera else 1)
+        primera.setdefault(p.cliente, True)
+    rt.AddDimensionWithVehicleCapacity(
+        rt.RegisterUnaryTransitCallback(lambda i: cuenta[mgr.IndexToNode(i)]), 0,
+        [v.max_clientes for v in vehiculos], True, "clientes")
 
-        t_cb = rt.RegisterTransitCallback(transito)
-        rt.AddDimension(t_cb, 24 * 3600, 24 * 3600, False, "tiempo")
-        tiempo = rt.GetDimensionOrDie("tiempo")
+    for k, v in enumerate(vehiculos):
+        tiempo.CumulVar(rt.Start(k)).SetRange(*v.salida)
+        tiempo.SetSpanUpperBoundForVehicle(v.jornada_max_s, k)
+        tiempo.SetCumulVarSoftUpperBound(rt.End(k), v.salida[1] + op.tiempo_en_ruta_ideal_s, 5)
+        if op.modo == "ocupacion":
+            rt.SetFixedCostOfVehicle(op.costo_fijo_ocupacion, k)
+    if op.modo == "todos":
+        tiempo.SetGlobalSpanCostCoefficient(2)
 
-        pal = [0] + [int(round(p.pallets * P)) for p in paradas]
-        rt.AddDimensionWithVehicleCapacity(
-            rt.RegisterUnaryTransitCallback(lambda i: pal[mgr.IndexToNode(i)]), 0,
-            [int(v.pallets * P) for v in vehiculos], True, "pallets")
-        # varias partes del mismo cliente en un camión cuentan como un solo cliente
-        primera = {}
-        cuenta = [0]
-        for p in paradas:
-            cuenta.append(0 if p.cliente in primera else 1)
-            primera.setdefault(p.cliente, True)
-        rt.AddDimensionWithVehicleCapacity(
-            rt.RegisterUnaryTransitCallback(lambda i: cuenta[mgr.IndexToNode(i)]), 0,
-            [v.max_clientes for v in vehiculos], True, "clientes")
+    # segunda vuelta: sale después de que vuelve el viaje 1 y la jornada total no pasa el máximo
+    solver = rt.solver()
+    idx = {v.patente: k for k, v in enumerate(vehiculos) if v.vuelta == 1}
+    carga_dim = rt.GetDimensionOrDie("pallets")
+    for k, v in enumerate(vehiculos):
+        if v.vuelta == 2 and op.recarga_ocupacion_min > 0:
+            # idealmente la recarga sale con 60% o más: si sale con menos, se penaliza pero se permite
+            carga_dim.SetCumulVarSoftLowerBound(rt.End(k), int(v.pallets * P * op.recarga_ocupacion_min),
+                                                op.penalidad_recarga_baja)
+        if v.vuelta == 2 and v.principal in idx:
+            k1 = idx[v.principal]
+            solver.Add(tiempo.CumulVar(rt.End(k1)) <= tiempo.CumulVar(rt.Start(k)))
+            solver.Add(tiempo.CumulVar(rt.End(k)) - tiempo.CumulVar(rt.Start(k1)) <= v.jornada_max_s)
 
-        for k, v in enumerate(vehiculos):
-            tiempo.CumulVar(rt.Start(k)).SetRange(*v.salida)
-            tiempo.SetSpanUpperBoundForVehicle(v.jornada_max_s, k)
-            tiempo.SetCumulVarSoftUpperBound(rt.End(k), v.salida[1] + op.tiempo_en_ruta_ideal_s, 5)
-            if op.modo == "ocupacion":
-                rt.SetFixedCostOfVehicle(op.costo_fijo_ocupacion, k)
-            elif solo_super and v.tipos_permitidos is None:
-                # en la etapa de supermercados se llenan primero los camiones exclusivos
-                rt.SetFixedCostOfVehicle(20000, k)
-        if op.modo == "todos":
-            tiempo.SetGlobalSpanCostCoefficient(2)
+    for j, p in enumerate(paradas, start=1):
+        ix = mgr.NodeToIndex(j)
+        pen = op.penalidad_sin_rutear * (op.prioridad_supermercado if p.tipo == "supermercado" else 1)
+        rt.AddDisjunction([ix], int(pen))
+        perm = permitidos.get(p.id)
+        if perm is not None and len(perm) < nv:
+            # -1 = no atendida (la disyunción la penaliza); SetAllowedVehiclesForIndex falla en algunas versiones
+            rt.VehicleVar(ix).SetValues([-1] + sorted(perm))
+        if p.ventana and op.usar_ventanas:
+            tiempo.SetCumulVarSoftLowerBound(ix, p.ventana[0], op.penalidad_fuera_horario_por_s)
+            tiempo.SetCumulVarSoftUpperBound(ix, p.ventana[1], op.penalidad_fuera_horario_por_s)
 
-        # segunda vuelta: sale después de que vuelve el viaje 1 y la jornada total no pasa el máximo
-        solver = rt.solver()
-        idx = {v.patente: k for k, v in enumerate(vehiculos) if v.vuelta == 1}
-        carga_dim = rt.GetDimensionOrDie("pallets")
-        for k, v in enumerate(vehiculos):
-            if v.vuelta == 2 and op.recarga_ocupacion_min > 0:
-                # idealmente la recarga sale con 60% o más: si sale con menos, se penaliza pero se permite
-                carga_dim.SetCumulVarSoftLowerBound(rt.End(k), int(v.pallets * P * op.recarga_ocupacion_min),
-                                                    op.penalidad_recarga_baja)
-            if v.vuelta == 2 and v.principal in idx:
-                k1 = idx[v.principal]
-                solver.Add(tiempo.CumulVar(rt.End(k1)) <= tiempo.CumulVar(rt.Start(k)))
-                solver.Add(tiempo.CumulVar(rt.End(k)) - tiempo.CumulVar(rt.Start(k1)) <= v.jornada_max_s)
-
-        for j, p in enumerate(paradas, start=1):
-            ix = mgr.NodeToIndex(j)
-            es_super = p.tipo == "supermercado"
-            pen = op.penalidad_sin_rutear * (op.prioridad_supermercado if es_super else 1)
-            rt.AddDisjunction([ix], int(pen))
-            perm = permitidos.get(p.id)
-            if fijos is not None and fijos.get(j) is not None:
-                rt.ActiveVar(ix).SetValue(1)
-                rt.VehicleVar(ix).SetValue(fijos[j])
-            elif fijos is not None and fijos.get(j, -1) is None:
-                rt.ActiveVar(ix).SetValue(0)
-            elif perm is not None and len(perm) < nv:
-                # -1 = no atendida (la disyunción la penaliza); SetAllowedVehiclesForIndex falla en algunas versiones
-                rt.VehicleVar(ix).SetValues([-1] + sorted(perm))
-            if p.ventana and op.usar_ventanas:
-                tiempo.SetCumulVarSoftLowerBound(ix, p.ventana[0], op.penalidad_fuera_horario_por_s)
-                tiempo.SetCumulVarSoftUpperBound(ix, p.ventana[1], op.penalidad_fuera_horario_por_s)
-
-        for k in range(nv):
-            rt.AddVariableMinimizedByFinalizer(tiempo.CumulVar(rt.Start(k)))
-            rt.AddVariableMinimizedByFinalizer(tiempo.CumulVar(rt.End(k)))
-        return mgr, rt, tiempo
+    for k in range(nv):
+        rt.AddVariableMinimizedByFinalizer(tiempo.CumulVar(rt.Start(k)))
+        rt.AddVariableMinimizedByFinalizer(tiempo.CumulVar(rt.End(k)))
 
     params = pywrapcp.DefaultRoutingSearchParameters()
     params.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PARALLEL_CHEAPEST_INSERTION
     params.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
-    supers = [j for j, p in enumerate(paradas, start=1) if p.tipo == "supermercado"]
-    sol = None
-    t1 = 0
-    if supers and op.prioridad_supermercado > 1:
-        # Darian 23/12: un supermercado entra antes que varios clientes chicos. El optimizador
-        # no saca de a varios clientes para hacerle lugar, así que primero se ubican solo los
-        # supermercados y después se arma el resto alrededor, con cada supermercado fijo en su camión.
-        t1 = max(1, op.segundos_busqueda // 6)
-        mgr, rt, tiempo = construir({j: None for j in range(1, n) if j not in supers}, solo_super=True)
-        params.time_limit.seconds = t1
-        s1 = rt.SolveWithParameters(params)
-        if s1 is not None:
-            fijos: dict[int, int | None] = {}
-            for k in range(nv):
-                i = s1.Value(rt.NextVar(rt.Start(k)))
-                while not rt.IsEnd(i):
-                    fijos[mgr.IndexToNode(i)] = k
-                    i = s1.Value(rt.NextVar(i))
-            mgr, rt, tiempo = construir(fijos)
-            params.time_limit.seconds = max(1, op.segundos_busqueda - t1)
-            sol = rt.SolveWithParameters(params)
-    if sol is None:
-        mgr, rt, tiempo = construir(None)
-        params.time_limit.seconds = max(1, op.segundos_busqueda - t1)
-        sol = rt.SolveWithParameters(params)
+    params.time_limit.seconds = op.segundos_busqueda
+    sol = rt.SolveWithParameters(params)
     if sol is None:
         return Resultado([], [(p, "el optimizador no encontró solución") for p in paradas], ["Sin solución"])
 
