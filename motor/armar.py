@@ -122,7 +122,8 @@ def vehiculos_del_dia(camiones: list[Camion], dia: date, zonas_por_patente: dict
         vehiculos.append(v)
         if segunda_vuelta and tipos is None:
             vehiculos.append(Vehiculo(
-                patente=f"{c.patente}-2", pallets=c.pallets, kg=c.kg, max_clientes=4,
+                patente=f"{c.patente}-2", pallets=c.pallets, kg=c.kg,
+                max_clientes=int(r.get("recarga", {}).get("max_clientes", 4)),
                 salida=(11 * 3600, 17 * 3600), jornada_max_s=jornada, tipos_permitidos=None,
                 zonas=v.zonas, vuelta=2, principal=c.patente,
             ))

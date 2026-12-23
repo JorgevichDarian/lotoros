@@ -36,7 +36,8 @@ def correr(pedidos: dict[str, PedidoCliente], clientes: dict[str, Cliente], cami
     r = armar.reglas()
     op = Opciones(modo=modo, segundos_busqueda=segundos,
                   penalidad_cruce_rio_s=r["penalidad_cruce_rio_seg"],
-                  tiempo_en_ruta_ideal_s=r["tiempo_en_ruta_ideal_min"] * 60)
+                  tiempo_en_ruta_ideal_s=r["tiempo_en_ruta_ideal_min"] * 60,
+                  recarga_ocupacion_min=r.get("recarga", {}).get("ocupacion_ideal", 0.6))
     res = resolver(paradas, vehiculos, dep, dur, dist, permitidos, op)
     return Corrida(res, len(pedidos), sum(p.pallets for p in pedidos.values()),
                    sum(c.pallets for c in camiones if c.disponible), sv,

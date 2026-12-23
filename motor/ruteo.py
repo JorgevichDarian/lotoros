@@ -60,6 +60,8 @@ class Opciones:
     penalidad_fuera_horario_por_s: int = 1
     penalidad_sin_rutear: int = 10_000_000
     costo_fijo_ocupacion: int = 500_000
+    recarga_ocupacion_min: float = 0.6
+    penalidad_recarga_baja: int = 30  # por centésimo de pallet que falta para el 60%
     tiempo_en_ruta_ideal_s: int = 390 * 60
 
 
@@ -118,6 +120,13 @@ def dividir_grandes(paradas: list[Parada], vehiculos: list[Vehiculo]) -> list[Pa
                 lado=p.lado, parte=k + 1, partes=n,
             ))
     return resultado
+
+
+def recibe_a_la_tarde(p: Parada, desde: int = 15 * 3600) -> bool:
+    """Puede ir en una recarga: tiene un horario abierto a la tarde, o no tiene ventana."""
+    if p.ventanas:
+        return any(b >= desde for _, b in p.ventanas)
+    return p.ventana is None or p.ventana[1] >= desde
 
 
 def fuera_de_ventana(p: Parada, llegada: int) -> bool:
@@ -187,10 +196,30 @@ def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tu
         else:
             permitidos[p.id] = base
         if vehiculos and any(v.vuelta == 2 for v in vehiculos):
-            tarde = p.ventana is not None and p.ventana[1] > 13 * 3600 and p.ventana[0] >= 13 * 3600
-            if not tarde:
+            if not recibe_a_la_tarde(p):
                 permitidos[p.id] = {i for i in permitidos[p.id] if vehiculos[i].vuelta == 1}
     return permitidos, avisos
+
+
+def hilbert(lat: float, lng: float, orden: int = 16) -> int:
+    """Posición del punto sobre una curva de Hilbert que recorre el Alto Valle. Puntos cercanos
+    quedan cerca en la secuencia (a diferencia del ángulo desde el depósito, que junta en un
+    mismo sector lugares a 5 km y a 50 km)."""
+    lat0, lat1, lng0, lng1 = -39.20, -38.40, -68.70, -67.70
+    n = 1 << orden
+    x = min(n - 1, max(0, int((lng - lng0) / (lng1 - lng0) * n)))
+    y = min(n - 1, max(0, int((lat - lat0) / (lat1 - lat0) * n)))
+    d, sub = 0, n // 2
+    while sub > 0:
+        rx = 1 if x & sub else 0
+        ry = 1 if y & sub else 0
+        d += sub * sub * ((3 * rx) ^ ry)
+        if ry == 0:
+            if rx == 1:
+                x, y = sub - 1 - (x & (sub - 1)), sub - 1 - (y & (sub - 1))
+            x, y = y, x
+        sub //= 2
+    return d
 
 
 def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], principales: list[int],
@@ -198,8 +227,8 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
                        deposito: tuple[float, float]) -> list[str]:
     """Reparte los bloques sin camión asignado en sectores continuos.
 
-    Los bloques se ordenan por lado del río, luego por el ángulo (desde el depósito) del centro
-    de su zona y por último por el ángulo del propio bloque: así los bloques de una misma zona
+    Los bloques se ordenan por lado del río, luego por la posición del centro de su zona sobre
+    una curva de Hilbert y por último por la del propio bloque: así los bloques de una misma zona
     quedan juntos y cada camión toma un tramo continuo de esa secuencia. La demanda se reparte
     en proporción a la capacidad (pallets y clientes) de cada camión, para que salgan todos y
     lo que no entra se descarte en los bordes de cada tramo y no en un camión aparte.
@@ -218,14 +247,14 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
         base = zona_base(z)
         clave = z if base in ("", "Sin zona") else base
         grupos.setdefault(clave, []).extend(por_zona[z])
-    ang_grupo = {g: angulo(centro(ps)) for g, ps in grupos.items()}
+    h_grupo = {g: hilbert(*centro(ps)) for g, ps in grupos.items()}
 
     def clave(z: str) -> tuple:
         ps = por_zona[z]
         base = zona_base(z)
         g = z if base in ("", "Sin zona") else base
         lado = max({p.lado for p in ps}, key=lambda l: sum(p.pallets for p in ps if p.lado == l))
-        return (lado, ang_grupo[g], g, angulo(centro(ps)))
+        return (lado, h_grupo[g], g, hilbert(*centro(ps)))
 
     libres = sorted(libres, key=clave)
     camiones = [i for i in principales if carga[i] < vehiculos[i].pallets * 0.5]
@@ -318,7 +347,12 @@ def resolver(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tuple[f
     # segunda vuelta: sale después de que vuelve el viaje 1 y la jornada total no pasa el máximo
     solver = rt.solver()
     idx = {v.patente: k for k, v in enumerate(vehiculos) if v.vuelta == 1}
+    carga_dim = rt.GetDimensionOrDie("pallets")
     for k, v in enumerate(vehiculos):
+        if v.vuelta == 2 and op.recarga_ocupacion_min > 0:
+            # idealmente la recarga sale con 60% o más: si sale con menos, se penaliza pero se permite
+            carga_dim.SetCumulVarSoftLowerBound(rt.End(k), int(v.pallets * P * op.recarga_ocupacion_min),
+                                                op.penalidad_recarga_baja)
         if v.vuelta == 2 and v.principal in idx:
             k1 = idx[v.principal]
             solver.Add(tiempo.CumulVar(rt.End(k1)) <= tiempo.CumulVar(rt.Start(k)))

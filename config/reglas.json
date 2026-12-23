@@ -100,5 +100,11 @@
     "SUPERMERCADO": "supermercado",
     "MINO": "",
     "MAYORISTA": "supermercado"
+  },
+  "recarga": {
+    "max_clientes": 4,
+    "ocupacion_ideal": 0.6,
+    "cliente_con_horario_hasta_desde": "15:00",
+    "nota": "La jornada total con recarga es jornada_max_con_segunda_vuelta_min (660 = 11 h)."
   }
 }
