@@ -32,7 +32,11 @@ function doPost(e) {
       muteHttpExceptions: true,
     });
     if (r.getResponseCode() !== 204) {
-      return json_({ ok: false, error: 'GitHub respondió ' + r.getResponseCode() + '.' });
+      var detalle = '';
+      try { detalle = JSON.parse(r.getContentText()).message || ''; } catch (x) {}
+      var ayuda = r.getResponseCode() === 403 || r.getResponseCode() === 404
+        ? ' Revisá que el token tenga acceso al repo lotoros y el permiso Actions en "Read and write".' : '';
+      return json_({ ok: false, error: 'GitHub respondió ' + r.getResponseCode() + (detalle ? ' (' + detalle + ')' : '') + '.' + ayuda });
     }
     console.log('Corrida pedida por ' + email + ' para ' + p.fecha + ' (' + modo + ')');
     return json_({ ok: true });
