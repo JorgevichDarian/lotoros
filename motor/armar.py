@@ -1,6 +1,8 @@
 """Arma el problema de ruteo del día a partir de las fuentes ya leídas."""
 from __future__ import annotations
 
+import re
+
 import json
 from datetime import date
 from pathlib import Path
@@ -26,7 +28,17 @@ def _seg(hhmm: str) -> int:
     return int(h) * 3600 + int(m) * 60
 
 
-def _tipo(cliente: Cliente, ventana: VentanaCliente | None, equivalencias: dict[str, str]) -> str:
+def es_supermercado(razon_social: str, cadenas: list[str]) -> bool:
+    """Supermercado según la razón social (lista en reglas.json). Se busca como palabra
+    completa: "ABC" no marca "ABCD"."""
+    texto = " " + re.sub(r"[^A-Z0-9]+", " ", (razon_social or "").upper()) + " "
+    return any(" " + re.sub(r"[^A-Z0-9]+", " ", c.upper()).strip() + " " in texto for c in cadenas)
+
+
+def _tipo(cliente: Cliente, ventana: VentanaCliente | None, equivalencias: dict[str, str],
+          cadenas: list[str] | None = None) -> str:
+    if cadenas and es_supermercado(cliente.razon_social, cadenas):
+        return "supermercado"
     crudo = (ventana.tipo if ventana and ventana.tipo else cliente.subcanal or "").strip().upper()
     return equivalencias.get(crudo, "")
 
@@ -85,7 +97,7 @@ def paradas_del_dia(pedidos: dict[str, PedidoCliente], clientes: dict[str, Clien
         servicio = (v.tiempo_atencion_min if v and v.tiempo_atencion_min else None) or demoras.get(cod) or r["demora_por_defecto_min"]
         paradas.append(Parada(
             id=cod, cliente=cod, lat=c.lat, lng=c.lng, pallets=ped.pallets, kg=ped.kg, bultos=ped.bultos,
-            servicio_min=float(servicio), ventana=ventana, ventanas=lista, nota_horario=c.nota_horario, tipo=_tipo(c, v, equivalencias),
+            servicio_min=float(servicio), ventana=ventana, ventanas=lista, nota_horario=c.nota_horario, tipo=_tipo(c, v, equivalencias, r.get("supermercados_razon_social", [])),
             zona=(z := zona_de(c.lat, c.lng) if zona_de else None), lado=lado_por_zona(z) or lado_del_rio(c.lat, c.lng, rio),
         ))
     return paradas, avisos

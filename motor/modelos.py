@@ -19,6 +19,7 @@ class Cliente:
     ruta_distribucion: str = ""
     ventanas: list = field(default_factory=list)  # [(inicio_s, fin_s)] de "Horario Ent."
     nota_horario: str = ""  # texto de "Horario Ent." que no es un horario ("LLAMAR 15 MIN ANTES")
+    razon_social: str = ""
 
 
 @dataclass

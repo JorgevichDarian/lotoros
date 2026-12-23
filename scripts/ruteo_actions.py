@@ -180,6 +180,9 @@ def main() -> None:
             sin_geo += 1
     resumen["viajes_sin_recorrido"] = sin_geo
     resumen["cruces_entre_camiones"] = cruces(res.rutas)
+    resumen["supermercados_viaje1"] = sum(1 for r in res.rutas if r.vehiculo.vuelta == 1 for v in r.visitas if v.parada.tipo == "supermercado")
+    resumen["supermercados_recarga"] = sum(1 for r in res.rutas if r.vehiculo.vuelta == 2 for v in r.visitas if v.parada.tipo == "supermercado")
+    resumen["supermercados_sin_rutear"] = sum(1 for p, _ in res.sin_rutear if p.tipo == "supermercado")
     resumen["con_ventana"] = sum(1 for v in rutas["viajes"] for p in v["paradas"] if p.get("horario"))
     corrida = f"{a.fecha:%Y-%m-%d}-{a.modo}-{os.environ.get('GITHUB_RUN_ID', 'local')}"
     g.guardar("corridas", corrida, {

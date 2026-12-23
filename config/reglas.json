@@ -99,7 +99,10 @@
     "SMK": "supermercado",
     "SUPERMERCADO": "supermercado",
     "MINO": "",
-    "MAYORISTA": "supermercado"
+    "MAYORISTA": "supermercado",
+    "300": "supermercado",
+    "301": "supermercado",
+    "901": "supermercado"
   },
   "recarga": {
     "max_clientes": 4,
@@ -107,5 +110,7 @@
     "nota": "Hasta 4 clientes del sector de su camión; ideal 60%. Los clientes de volumen pueden ir acá; los supermercados no. Jornada total 11 h (jornada_max_con_segunda_vuelta_min)."
   },
   "usar_ventanas_en_ruteo": false,
-  "bloque_grados": 0.018
+  "bloque_grados": 0.018,
+  "supermercados_razon_social": [],
+  "supermercados_nota": "Supermercados = Subcanal MKT 300, 301 y 901 (definido por Darian 23/12). La lista por razón social queda vacía para no publicar nombres de clientes en el repo."
 }

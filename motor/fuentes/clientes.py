@@ -72,5 +72,6 @@ def leer(filas: Sequence[Sequence[object]]) -> tuple[dict[str, Cliente], list[st
             ruta_distribucion=str(v("descripcion ruta dis.") or "").strip(),
             ventanas=vent,
             nota_horario=nota,
+            razon_social=str(v("razon social") or "").strip(),
         )
     return clientes, avisos

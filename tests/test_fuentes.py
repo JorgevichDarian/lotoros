@@ -128,3 +128,13 @@ def test_ventana_de_trabajo():
     assert ventana_de_trabajo([(9 * h, 12 * h), (15 * h, 18 * h)]) == (9 * h, 18 * h)
     assert ventana_de_trabajo([(18 * h, 23 * h)]) is None
     assert ventana_de_trabajo([]) is None
+
+
+def test_supermercado_por_razon_social():
+    from motor.armar import es_supermercado
+    cadenas = ["ABC", "SUPER UNO", "COOP. EJ"]
+    assert es_supermercado("ABC S.A.", cadenas)
+    assert es_supermercado("Coop. Ej. Ltda", cadenas)
+    assert es_supermercado("SUPER UNO SA", cadenas)
+    assert not es_supermercado("ABCD SRL", cadenas)
+    assert not es_supermercado("KIOSCO ABCE", cadenas)
