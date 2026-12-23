@@ -12,4 +12,4 @@ export const firebaseConfig = {
 // URL de la aplicación web de Apps Script que lanza las corridas (apps-script/puente.gs).
 // Es pública a propósito: el script solo actúa con el login de un usuario habilitado.
 // Vacía = el botón abre la página del workflow en GitHub.
-export const puenteUrl = "";
+export const puenteUrl = "https://script.google.com/macros/s/AKfycbybu8MArDmmpKJe4yaThWnDYgJ14buIPbQzaVRk-8vI9JafCRh10xeaDZmR4UEZ9Pls9Q/exec";
