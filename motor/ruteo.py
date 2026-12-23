@@ -19,7 +19,10 @@ P = 100  # escala de pallets
 CORTE_SECTOR_KM = 25.0  # salto que corta el sector de un camión (p. ej. de Neuquén a Chañar)
 CELDA_SIN_ZONA = 0.06
 RECARGA_CUALQUIER_ZONA = False  # True rutea algunos clientes más pero cruza recorridos
-LOCALIDAD_LEJANA_KM = 15.0  # zonas a más de esto del depósito se reparten primero
+LOCALIDAD_LEJANA_KM = 15.0
+ZONA_CERCANA_KM = 15.0
+CORTE_ZONA_LLENO = 0.75
+COLA_ZONA = 0.35  # resto de zona (en cuotas) que se queda con el camión en vez de pasar al siguiente  # con esta parte de su cuota, el camión no empieza otra zona  # un cliente fuera de los polígonos va con la zona más cercana hasta esta distancia  # zonas a más de esto del depósito se reparten primero
 VECINOS_POR_SECTOR = 0  # camiones vecinos que también pueden tomar un bloque (1 o 2 rutearon menos clientes)
 
 
@@ -238,14 +241,32 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
 
     celda = CELDA_SIN_ZONA
 
+    centros_zona: dict[str, list[Parada]] = {}
+    for z in libres:
+        if zona_base(z) not in ("", "Sin zona"):
+            centros_zona.setdefault(zona_base(z), []).extend(por_zona[z])
+    centros_zona = {g: centro(ps) for g, ps in centros_zona.items()}
+    cache_grupo: dict[str, str] = {}
+
     def grupo(z: str) -> str:
-        """Zona de My Maps del bloque; fuera de los polígonos (Centenario, Cinco Saltos, Chañar…)
+        """Zona de My Maps del bloque. Fuera de los polígonos va con la zona más cercana (hasta
+        ZONA_CERCANA_KM, por ejemplo las afueras de Chañar con Chañar); si no hay ninguna cerca,
         se agrupa por celdas de ~6 km para que los bloques de una misma localidad vayan juntos."""
+        if z in cache_grupo:
+            return cache_grupo[z]
         base = zona_base(z)
         if base not in ("", "Sin zona"):
-            return base
-        la, ln = centro(por_zona[z])
-        return f"Sin zona·{math.floor(la / celda)}_{math.floor(ln / celda)}"
+            g = base
+        else:
+            la, ln = centro(por_zona[z])
+            cerca = min(centros_zona, default=None,
+                        key=lambda k: math.hypot(centros_zona[k][0] - la, (centros_zona[k][1] - ln) * cos))
+            if cerca and math.hypot(centros_zona[cerca][0] - la, (centros_zona[cerca][1] - ln) * cos) * 111 <= ZONA_CERCANA_KM:
+                g = cerca
+            else:
+                g = f"Sin zona·{math.floor(la / celda)}_{math.floor(ln / celda)}"
+        cache_grupo[z] = g
+        return g
 
     grupos: dict[str, list[Parada]] = {}
     for z in libres:
@@ -307,7 +328,8 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
     for l, zs in lados.items():
         camiones = reparto.get(l) or todos[-1:]
         _tramos(zs, camiones, vehiculos, carga, duenos, por_zona, pal_z, cli_z, centro, km,
-                pendientes, sector, avisos)
+                pendientes, sector, avisos, grupo)
+    _compactar(sector, duenos, por_zona, pal_z, cli_z, vehiculos, centro, km, lado_de, total_pal, total_cli, todos)
     if VECINOS_POR_SECTOR:
         # cada bloque también lo puede tomar el camión del sector vecino (mismo lado del río), así
         # si un camión se llena, sus clientes chicos los puede levantar el de al lado
@@ -337,7 +359,7 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
 
 
 def _tramos(libres, camiones, vehiculos, carga, duenos, por_zona, pal_z, cli_z, centro, km,
-            pendientes, sector, avisos) -> None:
+            pendientes, sector, avisos, grupo) -> None:
     """Parte la secuencia de bloques de un lado del río en tramos continuos, uno por camión."""
     total_pal = sum(pal_z[z] for z in libres)
     total_cli = sum(cli_z[z] for z in libres)
@@ -361,7 +383,17 @@ def _tramos(libres, camiones, vehiculos, carga, duenos, por_zona, pal_z, cli_z, 
         # así un tramo no junta, por ejemplo, Cipolletti con Cinco Saltos
         dist = km(centro(puntos), centro(por_zona[z])) if puntos else 0.0
         cambia_lado = bool(puntos and lado_de(z) != lado_de(ultimo))
-        lejos = (dist > CORTE_SECTOR_KM and llena >= 0.5) or cambia_lado
+        # si el camión ya está casi lleno, no sumarle la punta de otra zona: esa zona arranca
+        # con el camión siguiente
+        otra_zona = bool(puntos) and grupo(z) != grupo(ultimo) and llena >= CORTE_ZONA_LLENO
+        lejos = (dist > CORTE_SECTOR_KM and llena >= 0.5) or cambia_lado or otra_zona
+        if mitad > 1 and not lejos and puntos and grupo(z) == grupo(ultimo):
+            # no dejar la cola chica de una zona para el camión siguiente (que después seguiría
+            # en otra zona lejos): si lo que falta de esta zona es poco, lo intenta este camión
+            idx = libres.index(z)
+            cola = [x for x in libres[idx:] if grupo(x) == grupo(z)]
+            if max(sum(pal_z[x] for x in cola) / cuota_pal[i], sum(cli_z[x] for x in cola) / cuota_cli[i]) < COLA_ZONA:
+                mitad = 0.0
         if llena > 0 and (mitad > 1 or lejos):
             if k + 1 < len(camiones):
                 k, pal, cli = k + 1, 0.0, 0
@@ -392,6 +424,39 @@ def _tramos(libres, camiones, vehiculos, carga, duenos, por_zona, pal_z, cli_z, 
         pal += pal_z[z]
         cli += cli_z[z]
         carga[i] += pal_z[z]
+
+
+def _compactar(sector, duenos, por_zona, pal_z, cli_z, vehiculos, centro, km, lado_de,
+               total_pal, total_cli, camiones, vueltas: int = 3) -> None:
+    """Mejora el reparto del barrido: cada bloque pasa al camión cuyo sector tiene el centro
+    más cercano (del mismo lado del río), si ese camión no queda sobrecargado. Corrige los
+    camiones que el barrido dejó con puntas sueltas de varias zonas."""
+    cap_pal = sum(vehiculos[i].pallets for i in camiones) or 1
+    cap_cli = sum(vehiculos[i].max_clientes for i in camiones) or 1
+    tope_pal = {i: 1.15 * total_pal * vehiculos[i].pallets / cap_pal for i in camiones}
+    tope_cli = {i: 1.15 * total_cli * vehiculos[i].max_clientes / cap_cli for i in camiones}
+    for _ in range(vueltas):
+        bloques = {i: [z for z, ids in duenos.items() if ids == {i} and z in pal_z] for i in sector}
+        centros = {i: centro([p for z in zs for p in por_zona[z]]) for i, zs in bloques.items() if zs}
+        lado_sec = {i: lado_de(max(zs, key=lambda z: pal_z[z])) for i, zs in bloques.items() if zs}
+        carga_p = {i: sum(pal_z[z] for z in zs) for i, zs in bloques.items()}
+        carga_c = {i: sum(cli_z[z] for z in zs) for i, zs in bloques.items()}
+        cambios = 0
+        for i, zs in bloques.items():
+            for z in zs:
+                c = centro(por_zona[z])
+                actual = km(centros[i], c)
+                mejor = min((j for j in centros if lado_sec[j] == lado_de(z)), key=lambda j: km(centros[j], c), default=i)
+                if mejor == i or km(centros[mejor], c) > actual * 0.7:
+                    continue
+                if carga_p[mejor] + pal_z[z] > tope_pal.get(mejor, 0) or carga_c[mejor] + cli_z[z] > tope_cli.get(mejor, 0):
+                    continue
+                duenos[z] = {mejor}
+                carga_p[mejor] += pal_z[z]; carga_c[mejor] += cli_z[z]
+                carga_p[i] -= pal_z[z]; carga_c[i] -= cli_z[z]
+                cambios += 1
+        if not cambios:
+            break
 
 
 # ---------------------------------------------------------------- fase 2

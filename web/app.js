@@ -295,3 +295,23 @@ async function esperarCorrida(fecha) {
 function alertar(texto) {
   $("totales").prepend(Object.assign(document.createElement("p"), { className: "error", textContent: texto }));
 }
+
+// ------------------------------------------------------------ aviso de corrida nueva
+// La lista se carga al entrar; si después alguien corre el ruteo, se avisa en la barra.
+async function hayNueva() {
+  if (!auth.currentUser) return;
+  try {
+    const snap = await getDocs(query(collection(db, "corridas"), orderBy("creada", "desc"), limit(1)));
+    const id = snap.docs[0]?.id;
+    const sel = $("corrida");
+    if (!id || !sel.options.length || sel.options[0].value === id || $("avisoNueva")) return;
+    const b = document.createElement("button");
+    b.id = "avisoNueva";
+    b.className = "btn";
+    b.textContent = "Hay una corrida nueva · Ver";
+    b.addEventListener("click", async () => { b.remove(); await listarCorridas(); });
+    $("controles").prepend(b);
+  } catch { /* sin conexión: se reintenta */ }
+}
+setInterval(hayNueva, 120000);
+window.addEventListener("focus", hayNueva);
