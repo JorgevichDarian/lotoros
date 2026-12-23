@@ -16,6 +16,8 @@ from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 from .geo import haversine_m
 
 P = 100  # escala de pallets
+CORTE_SECTOR_KM = 25.0  # salto que corta el sector de un camión (p. ej. de Neuquén a Chañar)
+CELDA_SIN_ZONA = 0.06  # grados: agrupa los clientes fuera de los polígonos por localidad
 
 
 @dataclass
@@ -201,34 +203,14 @@ def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tu
     return permitidos, avisos
 
 
-def hilbert(lat: float, lng: float, orden: int = 16) -> int:
-    """Posición del punto sobre una curva de Hilbert que recorre el Alto Valle. Puntos cercanos
-    quedan cerca en la secuencia (a diferencia del ángulo desde el depósito, que junta en un
-    mismo sector lugares a 5 km y a 50 km)."""
-    lat0, lat1, lng0, lng1 = -39.20, -38.40, -68.70, -67.70
-    n = 1 << orden
-    x = min(n - 1, max(0, int((lng - lng0) / (lng1 - lng0) * n)))
-    y = min(n - 1, max(0, int((lat - lat0) / (lat1 - lat0) * n)))
-    d, sub = 0, n // 2
-    while sub > 0:
-        rx = 1 if x & sub else 0
-        ry = 1 if y & sub else 0
-        d += sub * sub * ((3 * rx) ^ ry)
-        if ry == 0:
-            if rx == 1:
-                x, y = sub - 1 - (x & (sub - 1)), sub - 1 - (y & (sub - 1))
-            x, y = y, x
-        sub //= 2
-    return d
-
-
 def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], principales: list[int],
                        vehiculos: list[Vehiculo], carga: dict[int, float], duenos: dict[str, set[int]],
                        deposito: tuple[float, float]) -> list[str]:
     """Reparte los bloques sin camión asignado en sectores continuos.
 
-    Los bloques se ordenan por lado del río, luego por la posición del centro de su zona sobre
-    una curva de Hilbert y por último por la del propio bloque: así los bloques de una misma zona
+    Los bloques se ordenan por lado del río, luego por el ángulo (desde el depósito) del centro
+    de su zona y por último por el ángulo del propio bloque. Un camión deja de sumar bloques
+    cuando cambia el lado del río o el bloque siguiente queda a más de CORTE_SECTOR_KM: así los bloques de una misma zona
     quedan juntos y cada camión toma un tramo continuo de esa secuencia. La demanda se reparte
     en proporción a la capacidad (pallets y clientes) de cada camión, para que salgan todos y
     lo que no entra se descarte en los bordes de cada tramo y no en un camión aparte.
@@ -242,19 +224,31 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
     def angulo(c: tuple[float, float]) -> float:
         return math.atan2(c[0] - deposito[0], (c[1] - deposito[1]) * cos)
 
+    celda = CELDA_SIN_ZONA
+
+    def grupo(z: str) -> str:
+        """Zona de My Maps del bloque; fuera de los polígonos (Centenario, Cinco Saltos, Chañar…)
+        se agrupa por celdas de ~6 km para que los bloques de una misma localidad vayan juntos."""
+        base = zona_base(z)
+        if base not in ("", "Sin zona"):
+            return base
+        la, ln = centro(por_zona[z])
+        return f"Sin zona·{math.floor(la / celda)}_{math.floor(ln / celda)}"
+
     grupos: dict[str, list[Parada]] = {}
     for z in libres:
-        base = zona_base(z)
-        clave = z if base in ("", "Sin zona") else base
-        grupos.setdefault(clave, []).extend(por_zona[z])
-    h_grupo = {g: hilbert(*centro(ps)) for g, ps in grupos.items()}
+        grupos.setdefault(grupo(z), []).extend(por_zona[z])
+    ang_grupo = {g: angulo(centro(ps)) for g, ps in grupos.items()}
+
+    def lado_de(z: str) -> str:
+        ps = por_zona[z]
+        return max({p.lado for p in ps}, key=lambda l: sum(p.pallets for p in ps if p.lado == l))
 
     def clave(z: str) -> tuple:
         ps = por_zona[z]
-        base = zona_base(z)
-        g = z if base in ("", "Sin zona") else base
-        lado = max({p.lado for p in ps}, key=lambda l: sum(p.pallets for p in ps if p.lado == l))
-        return (lado, h_grupo[g], g, hilbert(*centro(ps)))
+        g = grupo(z)
+        lado = lado_de(z)
+        return (lado, ang_grupo[g], g, angulo(centro(ps)))
 
     libres = sorted(libres, key=clave)
     camiones = [i for i in principales if carga[i] < vehiculos[i].pallets * 0.5]
@@ -267,20 +261,46 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
     cap_cli = sum(vehiculos[i].max_clientes for i in camiones)
     cuota_pal = {i: total_pal * max(vehiculos[i].pallets - carga[i], 0.1) / cap_pal for i in camiones}
     cuota_cli = {i: total_cli * vehiculos[i].max_clientes / cap_cli for i in camiones}
+    def km(a: tuple[float, float], b: tuple[float, float]) -> float:
+        return math.hypot(a[0] - b[0], (a[1] - b[1]) * cos) * 111.0
+
+    ultimo = ""
+    pendientes: list[str] = []
+    sector: dict[int, list[Parada]] = {}
     k, pal, cli = 0, 0.0, 0
+    puntos: list[Parada] = []
     for z in libres:
         i = camiones[k]
         llena = max(pal / cuota_pal[i], cli / cuota_cli[i]) if (pal or cli) else 0.0
         mitad = max((pal + pal_z[z] / 2) / cuota_pal[i], (cli + cli_z[z] / 2) / cuota_cli[i])
-        if llena > 0 and mitad > 1 and k + 1 < len(camiones):
-            k, pal, cli = k + 1, 0.0, 0
-            i = camiones[k]
+        # cortar también cuando el bloque siguiente queda lejos de lo que ya lleva el camión:
+        # así un tramo no junta, por ejemplo, Cipolletti con Cinco Saltos
+        dist = km(centro(puntos), centro(por_zona[z])) if puntos else 0.0
+        lejos = dist > CORTE_SECTOR_KM or bool(puntos and lado_de(z) != lado_de(ultimo))
+        if llena > 0 and (mitad > 1 or lejos):
+            if k + 1 < len(camiones):
+                k, pal, cli = k + 1, 0.0, 0
+                puntos = []
+                i = camiones[k]
+            elif lejos:
+                # ya no quedan camiones: el bloque va al sector más cercano (y si no entra, queda
+                # sin rutear) en vez de colgarse del último camión y alargarle la ruta
+                pendientes.append(z)
+                continue
+        puntos.extend(por_zona[z])
+        sector.setdefault(i, []).extend(por_zona[z])
+        ultimo = z
         duenos[z] = {i}
         if pal_z[z] > vehiculos[i].pallets and k + 1 < len(camiones):
             duenos[z].add(camiones[k + 1])
             avisos.append(f"El bloque {z} ({pal_z[z]:.1f} pallets) no entra en un camión: se reparte entre dos")
         pal += pal_z[z]
         cli += cli_z[z]
+        carga[i] += pal_z[z]
+    for z in pendientes:
+        c = centro(por_zona[z])
+        i = min(sector, key=lambda j: km(centro(sector[j]), c))
+        duenos[z] = {i}
         carga[i] += pal_z[z]
     if total_pal > cap_pal:
         avisos.append(f"La demanda sin camión fijo ({total_pal:.1f} pallets) supera la capacidad libre "
@@ -403,7 +423,10 @@ def resolver(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tuple[f
         rutas.append(Ruta(
             vehiculo=v, visitas=visitas,
             salida_s=sol.Value(tiempo.CumulVar(rt.Start(k))),
-            regreso_s=sol.Value(tiempo.CumulVar(rt.End(k))),
+            # la vuelta real: última entrega + su demora + viaje al depósito (el acumulado del
+            # final puede tener holgura y mostrar horas que no son)
+            regreso_s=visitas[-1].llegada_s + servicio[paradas.index(visitas[-1].parada) + 1]
+            + dur[paradas.index(visitas[-1].parada) + 1][0],
             pallets=sum(x.parada.pallets for x in visitas),
             kg=sum(x.parada.kg for x in visitas),
             bultos=sum(x.parada.bultos for x in visitas),

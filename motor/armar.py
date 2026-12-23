@@ -42,6 +42,17 @@ def ventana_de_trabajo(lista: list[tuple[int, int]], desde: int = 6 * 3600, hast
     return min(a for a, _ in utiles), max(b for _, b in utiles)
 
 
+def lado_por_zona(zona: str | None) -> str | None:
+    """El nombre de la zona de My Maps dice la provincia mejor que la línea aproximada del río
+    (que, por ejemplo, ponía Santa Genoveva del lado de Cipolletti)."""
+    base = (zona or "").split("·")[0].lower()
+    if base.startswith(("neuquen", "neuquén", "plottier", "senillosa", "centenario", "vista alegre", "chañar")):
+        return "neuquen"
+    if base.startswith(("cipolletti", "cinco saltos", "fernandez oro", "fernández oro", "allen", "barda del medio")):
+        return "rionegro"
+    return None
+
+
 def paradas_del_dia(pedidos: dict[str, PedidoCliente], clientes: dict[str, Cliente],
                     ventanas: dict[str, VentanaCliente], demoras: dict[str, float],
                     zona_de=None) -> tuple[list[Parada], list[str]]:
@@ -74,7 +85,7 @@ def paradas_del_dia(pedidos: dict[str, PedidoCliente], clientes: dict[str, Clien
         paradas.append(Parada(
             id=cod, cliente=cod, lat=c.lat, lng=c.lng, pallets=ped.pallets, kg=ped.kg, bultos=ped.bultos,
             servicio_min=float(servicio), ventana=ventana, ventanas=lista, nota_horario=c.nota_horario, tipo=_tipo(c, v, equivalencias),
-            zona=zona_de(c.lat, c.lng) if zona_de else None, lado=lado_del_rio(c.lat, c.lng, rio),
+            zona=(z := zona_de(c.lat, c.lng) if zona_de else None), lado=lado_por_zona(z) or lado_del_rio(c.lat, c.lng, rio),
         ))
     return paradas, avisos
 
