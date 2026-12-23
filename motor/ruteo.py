@@ -19,6 +19,7 @@ P = 100  # escala de pallets
 CORTE_SECTOR_KM = 25.0  # salto que corta el sector de un camión (p. ej. de Neuquén a Chañar)
 CELDA_SIN_ZONA = 0.06
 RECARGA_CUALQUIER_ZONA = True
+LOCALIDAD_LEJANA_KM = 15.0  # zonas a más de esto del depósito se reparten primero
 VECINOS_POR_SECTOR = 0  # camiones vecinos que también pueden tomar un bloque (1 o 2 rutearon menos clientes)
 
 
@@ -245,6 +246,8 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
     for z in libres:
         grupos.setdefault(grupo(z), []).extend(por_zona[z])
     ang_grupo = {g: angulo(centro(ps)) for g, ps in grupos.items()}
+    dist_grupo = {g: math.hypot(centro(ps)[0] - deposito[0], (centro(ps)[1] - deposito[1]) * cos) * 111.0
+                  for g, ps in grupos.items()}
 
     def lado_de(z: str) -> str:
         ps = por_zona[z]
@@ -257,7 +260,10 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
         ps = por_zona[z]
         g = grupo(z)
         lado = lado_de(z)
-        return (lado, ang_grupo[g], g, angulo(centro(ps)))
+        # las localidades lejanas (Chañar, Villa Manzano, Cinco Saltos…) van primero, así reciben
+        # camión propio antes de que se repartan los camiones de la ciudad
+        lejana = 0 if dist_grupo[g] > LOCALIDAD_LEJANA_KM else 1
+        return (lado, lejana, ang_grupo[g], g, angulo(centro(ps)))
 
     libres = sorted(libres, key=clave)
     todos = [i for i in principales if carga[i] < vehiculos[i].pallets * 0.5]
