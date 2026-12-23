@@ -17,7 +17,9 @@ from .geo import haversine_m
 
 P = 100  # escala de pallets
 CORTE_SECTOR_KM = 25.0  # salto que corta el sector de un camión (p. ej. de Neuquén a Chañar)
-CELDA_SIN_ZONA = 0.06  # grados: agrupa los clientes fuera de los polígonos por localidad
+CELDA_SIN_ZONA = 0.06
+RECARGA_CUALQUIER_ZONA = True
+VECINOS_POR_SECTOR = 0  # camiones vecinos que también pueden tomar un bloque (1 o 2 rutearon menos clientes)
 
 
 @dataclass
@@ -193,7 +195,11 @@ def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tu
         elif p.zona and p.zona in duenos:
             elegidos = duenos[p.zona]
             # la segunda vuelta de un camión puede atender sus mismas zonas
-            elegidos = elegidos | {i for i, v in enumerate(vehiculos) if v.principal and any(vehiculos[j].patente == v.principal for j in elegidos)}
+            if RECARGA_CUALQUIER_ZONA:
+                # una recarga puede llevar clientes de cualquier sector que hayan quedado afuera
+                elegidos = elegidos | {i for i, v in enumerate(vehiculos) if v.vuelta == 2}
+            else:
+                elegidos = elegidos | {i for i, v in enumerate(vehiculos) if v.principal and any(vehiculos[j].patente == v.principal for j in elegidos)}
             permitidos[p.id] = base & elegidos
         else:
             permitidos[p.id] = base
@@ -242,6 +248,9 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
 
     def lado_de(z: str) -> str:
         ps = por_zona[z]
+        return max({p.lado for p in ps}, key=lambda l: sum(p.pallets for p in ps if p.lado == l))
+
+    def lado_de_puntos(ps: list[Parada]) -> str:
         return max({p.lado for p in ps}, key=lambda l: sum(p.pallets for p in ps if p.lado == l))
 
     def clave(z: str) -> tuple:
@@ -297,6 +306,21 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
         pal += pal_z[z]
         cli += cli_z[z]
         carga[i] += pal_z[z]
+    if VECINOS_POR_SECTOR:
+        # cada bloque también lo puede tomar el camión del sector vecino (mismo lado del río), así
+        # si un camión se llena, sus clientes chicos los puede levantar el de al lado
+        orden = [i for i in camiones if i in sector]
+        lado_sec = {i: lado_de_puntos(sector[i]) for i in orden}
+        for z, ids in list(duenos.items()):
+            if z not in pal_z or len(ids) != 1:
+                continue
+            (i,) = ids
+            if i not in orden:
+                continue
+            j = orden.index(i)
+            for vec in orden[max(j - VECINOS_POR_SECTOR, 0): j + VECINOS_POR_SECTOR + 1]:
+                if lado_sec[vec] == lado_sec[i] and km(centro(sector[vec]), centro(por_zona[z])) <= CORTE_SECTOR_KM:
+                    ids.add(vec)
     for z in pendientes:
         c = centro(por_zona[z])
         i = min(sector, key=lambda j: km(centro(sector[j]), c))
