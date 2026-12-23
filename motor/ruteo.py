@@ -260,22 +260,86 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
         return (lado, ang_grupo[g], g, angulo(centro(ps)))
 
     libres = sorted(libres, key=clave)
-    camiones = [i for i in principales if carga[i] < vehiculos[i].pallets * 0.5]
-    if not camiones:
+    todos = [i for i in principales if carga[i] < vehiculos[i].pallets * 0.5]
+    if not todos:
         return [f"{len(libres)} bloques sin camión con lugar: solo se rutean si sobra"]
     pal_z = {z: sum(p.pallets for p in por_zona[z]) for z in libres}
     cli_z = {z: len({p.cliente for p in por_zona[z]}) for z in libres}
     total_pal, total_cli = sum(pal_z.values()), sum(cli_z.values())
-    cap_pal = sum(max(vehiculos[i].pallets - carga[i], 0.1) for i in camiones)
-    cap_cli = sum(vehiculos[i].max_clientes for i in camiones)
-    cuota_pal = {i: total_pal * max(vehiculos[i].pallets - carga[i], 0.1) / cap_pal for i in camiones}
-    cuota_cli = {i: total_cli * vehiculos[i].max_clientes / cap_cli for i in camiones}
+    cap_pal = sum(max(vehiculos[i].pallets - carga[i], 0.1) for i in todos)
+
     def km(a: tuple[float, float], b: tuple[float, float]) -> float:
         return math.hypot(a[0] - b[0], (a[1] - b[1]) * cos) * 111.0
 
-    ultimo = ""
+    # cada lado del río recibe camiones en proporción a su demanda (así un lado no se queda
+    # con el resto de la flota y el otro con un solo camión para todo)
+    lados: dict[str, list[str]] = {}
+    for z in libres:
+        lados.setdefault(lado_de(z), []).append(z)
+
+    def peso(zs: list[str]) -> float:
+        return sum(pal_z[z] for z in zs) / max(total_pal, 0.1) + sum(cli_z[z] for z in zs) / max(total_cli, 1)
+
+    reparto: dict[str, list[int]] = {}
+    libres_camiones = list(todos)
+    orden_lados = sorted(lados, key=lambda l: peso(lados[l]))
+    for n, l in enumerate(orden_lados):
+        if n == len(orden_lados) - 1:
+            cant = len(libres_camiones)
+        else:
+            cant = max(1, round(len(todos) * peso(lados[l]) / max(sum(peso(v) for v in lados.values()), 1e-9)))
+            cant = min(cant, len(libres_camiones) - (len(orden_lados) - 1 - n))
+        reparto[l], libres_camiones = libres_camiones[:cant], libres_camiones[cant:]
+
     pendientes: list[str] = []
     sector: dict[int, list[Parada]] = {}
+    for l, zs in lados.items():
+        camiones = reparto.get(l) or todos[-1:]
+        _tramos(zs, camiones, vehiculos, carga, duenos, por_zona, pal_z, cli_z, centro, km,
+                pendientes, sector, avisos)
+    if VECINOS_POR_SECTOR:
+        # cada bloque también lo puede tomar el camión del sector vecino (mismo lado del río), así
+        # si un camión se llena, sus clientes chicos los puede levantar el de al lado
+        orden = [i for i in todos if i in sector]
+        lado_sec = {i: lado_de_puntos(sector[i]) for i in orden}
+        for z, ids in list(duenos.items()):
+            if z not in pal_z or len(ids) != 1:
+                continue
+            (i,) = ids
+            if i not in orden:
+                continue
+            j = orden.index(i)
+            for vec in orden[max(j - VECINOS_POR_SECTOR, 0): j + VECINOS_POR_SECTOR + 1]:
+                if lado_sec[vec] == lado_sec[i] and km(centro(sector[vec]), centro(por_zona[z])) <= CORTE_SECTOR_KM:
+                    ids.add(vec)
+    for z in pendientes:
+        c = centro(por_zona[z])
+        if not sector:
+            break
+        i = min(sector, key=lambda j: km(centro(sector[j]), c))
+        duenos[z] = {i}
+        carga[i] += pal_z[z]
+    if total_pal > cap_pal:
+        avisos.append(f"La demanda sin camión fijo ({total_pal:.1f} pallets) supera la capacidad libre "
+                      f"({cap_pal:.1f}); en cada sector queda afuera lo que no entra")
+    return avisos
+
+
+def _tramos(libres, camiones, vehiculos, carga, duenos, por_zona, pal_z, cli_z, centro, km,
+            pendientes, sector, avisos) -> None:
+    """Parte la secuencia de bloques de un lado del río en tramos continuos, uno por camión."""
+    total_pal = sum(pal_z[z] for z in libres)
+    total_cli = sum(cli_z[z] for z in libres)
+    cap_pal = sum(max(vehiculos[i].pallets - carga[i], 0.1) for i in camiones)
+    cap_cli = sum(vehiculos[i].max_clientes for i in camiones)
+    cuota_pal = {i: max(total_pal, 0.1) * max(vehiculos[i].pallets - carga[i], 0.1) / cap_pal for i in camiones}
+    cuota_cli = {i: max(total_cli, 1) * vehiculos[i].max_clientes / cap_cli for i in camiones}
+
+    def lado_de(z: str) -> str:
+        ps = por_zona[z]
+        return max({p.lado for p in ps}, key=lambda l: sum(p.pallets for p in ps if p.lado == l))
+
+    ultimo = ""
     k, pal, cli = 0, 0.0, 0
     puntos: list[Parada] = []
     for z in libres:
@@ -285,13 +349,24 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
         # cortar también cuando el bloque siguiente queda lejos de lo que ya lleva el camión:
         # así un tramo no junta, por ejemplo, Cipolletti con Cinco Saltos
         dist = km(centro(puntos), centro(por_zona[z])) if puntos else 0.0
-        lejos = dist > CORTE_SECTOR_KM or bool(puntos and lado_de(z) != lado_de(ultimo))
+        cambia_lado = bool(puntos and lado_de(z) != lado_de(ultimo))
+        lejos = (dist > CORTE_SECTOR_KM and llena >= 0.5) or cambia_lado
         if llena > 0 and (mitad > 1 or lejos):
             if k + 1 < len(camiones):
                 k, pal, cli = k + 1, 0.0, 0
                 puntos = []
                 i = camiones[k]
-            elif lejos:
+                # lo que falta repartir se recalcula sobre los camiones que quedan: si hubo cortes
+                # por distancia, los siguientes sectores crecen y no sobra todo para el último
+                resto = libres[libres.index(z):]
+                rp, rc = sum(pal_z[x] for x in resto), sum(cli_z[x] for x in resto)
+                quedan = camiones[k:]
+                cp = sum(max(vehiculos[j].pallets - carga[j], 0.1) for j in quedan)
+                cc = sum(vehiculos[j].max_clientes for j in quedan)
+                for j in quedan:
+                    cuota_pal[j] = max(rp, 0.1) * max(vehiculos[j].pallets - carga[j], 0.1) / cp
+                    cuota_cli[j] = max(rc, 1) * vehiculos[j].max_clientes / cc
+            elif lejos or llena > 1.5:
                 # ya no quedan camiones: el bloque va al sector más cercano (y si no entra, queda
                 # sin rutear) en vez de colgarse del último camión y alargarle la ruta
                 pendientes.append(z)
@@ -306,30 +381,6 @@ def _barrido_por_zonas(libres: list[str], por_zona: dict[str, list[Parada]], pri
         pal += pal_z[z]
         cli += cli_z[z]
         carga[i] += pal_z[z]
-    if VECINOS_POR_SECTOR:
-        # cada bloque también lo puede tomar el camión del sector vecino (mismo lado del río), así
-        # si un camión se llena, sus clientes chicos los puede levantar el de al lado
-        orden = [i for i in camiones if i in sector]
-        lado_sec = {i: lado_de_puntos(sector[i]) for i in orden}
-        for z, ids in list(duenos.items()):
-            if z not in pal_z or len(ids) != 1:
-                continue
-            (i,) = ids
-            if i not in orden:
-                continue
-            j = orden.index(i)
-            for vec in orden[max(j - VECINOS_POR_SECTOR, 0): j + VECINOS_POR_SECTOR + 1]:
-                if lado_sec[vec] == lado_sec[i] and km(centro(sector[vec]), centro(por_zona[z])) <= CORTE_SECTOR_KM:
-                    ids.add(vec)
-    for z in pendientes:
-        c = centro(por_zona[z])
-        i = min(sector, key=lambda j: km(centro(sector[j]), c))
-        duenos[z] = {i}
-        carga[i] += pal_z[z]
-    if total_pal > cap_pal:
-        avisos.append(f"La demanda sin camión fijo ({total_pal:.1f} pallets) supera la capacidad libre "
-                      f"({cap_pal:.1f}); en cada sector queda afuera lo que no entra")
-    return avisos
 
 
 # ---------------------------------------------------------------- fase 2
