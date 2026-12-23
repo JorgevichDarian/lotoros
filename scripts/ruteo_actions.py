@@ -25,6 +25,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
 from motor import frecuencia  # noqa: E402
+from motor import armar, matriz  # noqa: E402
 from motor.correr import correr  # noqa: E402
 from motor.fuentes import beway, clientes as fclientes, flota, kml  # noqa: E402
 from motor.salida import csv_rutas, rutas_dict  # noqa: E402
@@ -168,6 +169,17 @@ def main() -> None:
     }
     rutas = rutas_dict(res, {k: v.nombre for k, v in clientes.items()})
     resumen["fuera_de_frecuencia"] = frecuencia.marcar(rutas, capa_frec, a.fecha)
+    # Recorrido por calles de cada viaje, para dibujarlo en el mapa.
+    dep = (armar.region()["deposito"]["lat"], armar.region()["deposito"]["lng"])
+    sin_geo = 0
+    for v in rutas["viajes"]:
+        try:
+            v["geometria"], _, _ = matriz.ruta(a.osrm, [dep] + [(p["lat"], p["lng"]) for p in v["paradas"]] + [dep])
+        except Exception:  # noqa: BLE001 - si falla, la web dibuja líneas rectas
+            v["geometria"] = ""
+            sin_geo += 1
+    resumen["viajes_sin_recorrido"] = sin_geo
+    resumen["con_ventana"] = sum(1 for v in rutas["viajes"] for p in v["paradas"] if p.get("horario"))
     corrida = f"{a.fecha:%Y-%m-%d}-{a.modo}-{os.environ.get('GITHUB_RUN_ID', 'local')}"
     g.guardar("corridas", corrida, {
         "fecha": f"{a.fecha:%Y-%m-%d}", "modo": a.modo, "creada": dt.datetime.now(dt.timezone.utc),

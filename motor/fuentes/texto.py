@@ -66,3 +66,20 @@ def clave(texto: str) -> str:
     """Normaliza nombres de columnas o zonas: sin tildes, minúsculas, espacios simples."""
     t = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode()
     return re.sub(r"\s+", " ", t).strip().lower()
+
+
+_VENTANA = re.compile(r"(\d{1,2})[:.](\d{2})\s*(?:a|-|hasta)\s*(\d{1,2})[:.](\d{2})", re.IGNORECASE)
+
+
+def ventanas(valor) -> tuple[list[tuple[int, int]], str]:
+    """'09:30 a 14:00; 18:00 a 22:00' → ([(34200, 50400), (64800, 79200)], '').
+    Lo que no es horario ('LLAMAR 15 MIN ANTES', 'AVISAR') vuelve como nota. '00:00 a 23:59'
+    es "todo el día": no se toma como ventana."""
+    s = str(valor or "").strip()
+    out = []
+    for h1, m1, h2, m2 in _VENTANA.findall(s):
+        a, b = int(h1) * 3600 + int(m1) * 60, int(h2) * 3600 + int(m2) * 60
+        if b > a and not (a == 0 and b >= 23 * 3600 + 59 * 60):
+            out.append((a, b))
+    nota = "" if _VENTANA.search(s) or s in ("", "0") else s
+    return sorted(out), nota

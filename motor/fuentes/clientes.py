@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from ..modelos import Cliente
-from .texto import clave, numero
+from .texto import clave, numero, ventanas
 
 # columna en la planilla (normalizada) -> atributo de Cliente
 COLUMNAS = {
@@ -23,6 +23,7 @@ COLUMNAS = {
     "subcanal mkt": "subcanal",
     "descripcion ruta vta.": "ruta_venta",
     "descripcion ruta dis.": "ruta_distribucion",
+    "horario ent.": "ventanas",
 }
 PROHIBIDAS = {"email", "telefonos", "telefono movil", "identificador", "numero iibb"}
 
@@ -56,6 +57,7 @@ def leer(filas: Sequence[Sequence[object]]) -> tuple[dict[str, Cliente], list[st
         lng = _coord(v("longitud"), -70.0, -66.5)
         if lat is None or lng is None:
             avisos.append(f"cliente {codigo}: sin coordenadas válidas (fila {n})")
+        vent, nota = ventanas(v("horario ent."))
         nombre = str(v("nombre de fantasia") or "").strip() or str(v("razon social") or "").strip()
         clientes[codigo] = Cliente(
             codigo=codigo,
@@ -68,5 +70,7 @@ def leer(filas: Sequence[Sequence[object]]) -> tuple[dict[str, Cliente], list[st
             subcanal=str(v("subcanal mkt") or "").strip(),
             ruta_venta=str(v("descripcion ruta vta.") or "").strip(),
             ruta_distribucion=str(v("descripcion ruta dis.") or "").strip(),
+            ventanas=vent,
+            nota_horario=nota,
         )
     return clientes, avisos

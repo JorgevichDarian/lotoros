@@ -11,20 +11,24 @@ def hhmm(seg: int) -> str:
     return f"{seg // 3600:02d}:{seg % 3600 // 60:02d}"
 
 
+def horario(p) -> str:
+    return "; ".join(f"{hhmm(a)} a {hhmm(b)}" for a, b in p.ventanas) or p.nota_horario
+
+
 def csv_rutas(res: Resultado) -> str:
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=";")
-    w.writerow(["camion", "vuelta", "orden", "cliente", "parte", "llegada", "fuera_de_horario",
+    w.writerow(["camion", "vuelta", "orden", "cliente", "parte", "llegada", "horario", "fuera_de_horario",
                 "pallets", "bultos", "kg", "zona", "lat", "lng"])
     for r in res.rutas:
         for n, v in enumerate(r.visitas, start=1):
             p = v.parada
             w.writerow([r.vehiculo.patente.removesuffix("-2"), r.vehiculo.vuelta, n, p.cliente,
-                        f"{p.parte}/{p.partes}" if p.partes > 1 else "", hhmm(v.llegada_s),
+                        f"{p.parte}/{p.partes}" if p.partes > 1 else "", hhmm(v.llegada_s), horario(p),
                         "SI" if v.fuera_de_horario else "", f"{p.pallets:.2f}".replace(".", ","),
                         p.bultos, f"{p.kg:.0f}", (p.zona or "").split("·")[0], f"{p.lat:.6f}", f"{p.lng:.6f}"])
     for p, motivo in res.sin_rutear:
-        w.writerow(["SIN RUTEAR", "", "", p.cliente, "", "", "", f"{p.pallets:.2f}".replace(".", ","),
+        w.writerow(["SIN RUTEAR", "", "", p.cliente, "", "", horario(p), "", f"{p.pallets:.2f}".replace(".", ","),
                     p.bultos, f"{p.kg:.0f}", (p.zona or "").split("·")[0], f"{p.lat:.6f}", f"{p.lng:.6f}"])
     return buf.getvalue()
 
@@ -51,7 +55,8 @@ def rutas_dict(res: Resultado, nombres: dict[str, str] | None = None) -> dict:
         d = {"cliente": p.cliente, "nombre": nombres.get(p.cliente, ""), "lat": round(p.lat, 6),
              "lng": round(p.lng, 6), "pallets": round(p.pallets, 2), "bultos": p.bultos,
              "kg": round(p.kg), "zona": (p.zona or "").split("·")[0], "tipo": p.tipo,
-             "parte": f"{p.parte}/{p.partes}" if p.partes > 1 else ""}
+             "parte": f"{p.parte}/{p.partes}" if p.partes > 1 else "",
+             "horario": "; ".join(f"{hhmm(a)} a {hhmm(b)}" for a, b in p.ventanas), "nota_horario": p.nota_horario}
         d.update(extra or {})
         return d
 

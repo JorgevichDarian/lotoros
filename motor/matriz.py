@@ -46,3 +46,18 @@ def polilinea(puntos: list[tuple[float, float]]) -> str:
             out.append(chr(v + 63))
         plat, plng = ilat, ilng
     return "".join(out)
+
+
+def ruta(base: str, puntos: list[tuple[float, float]]) -> tuple[str, int, int]:
+    """Recorrido por calles (respeta el sentido de circulación del perfil de auto de OSRM)
+    que pasa por los puntos en ese orden. Devuelve (polyline precisión 5, metros, segundos)."""
+    from urllib.parse import quote
+    coords = "polyline(" + quote(polilinea(puntos), safe="") + ")"
+    r = requests.get(f"{base}/route/v1/driving/{coords}", timeout=120,
+                     params={"overview": "full", "geometries": "polyline", "steps": "false"})
+    r.raise_for_status()
+    data = r.json()
+    if data.get("code") != "Ok" or not data.get("routes"):
+        raise RuntimeError(f"OSRM route: {data.get('code')} {data.get('message', '')}")
+    x = data["routes"][0]
+    return x["geometry"], int(round(x["distance"])), int(round(x["duration"]))

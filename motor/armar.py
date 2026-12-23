@@ -31,6 +31,17 @@ def _tipo(cliente: Cliente, ventana: VentanaCliente | None, equivalencias: dict[
     return equivalencias.get(crudo, "")
 
 
+def ventana_de_trabajo(lista: list[tuple[int, int]], desde: int = 6 * 3600, hasta: int = 18 * 3600) -> tuple[int, int] | None:
+    """Ventana que usa el solver: une las ventanas del cliente que caen en el horario de reparto.
+    "09:30 a 14:00; 18:00 a 22:00" → 09:30-14:00 (la de la noche no se puede cumplir).
+    Si hay un corte en el medio ("09 a 12; 15 a 18") se toma 09-18 y la llegada se controla
+    después contra cada ventana."""
+    utiles = [(a, b) for a, b in lista if b > desde and a < hasta]
+    if not utiles:
+        return None
+    return min(a for a, _ in utiles), max(b for _, b in utiles)
+
+
 def paradas_del_dia(pedidos: dict[str, PedidoCliente], clientes: dict[str, Cliente],
                     ventanas: dict[str, VentanaCliente], demoras: dict[str, float],
                     zona_de=None) -> tuple[list[Parada], list[str]]:
@@ -49,12 +60,20 @@ def paradas_del_dia(pedidos: dict[str, PedidoCliente], clientes: dict[str, Clien
             continue
         v = ventanas.get(cod)
         ventana = None
+        lista: list[tuple[int, int]] = []
         if v and v.apertura and v.cierre:
-            ventana = (v.apertura.hour * 3600 + v.apertura.minute * 60, v.cierre.hour * 3600 + v.cierre.minute * 60)
+            # la sección "ABM Clientes" de la planilla de flota manda sobre la planilla de clientes
+            seg = lambda t: t.hour * 3600 + t.minute * 60  # noqa: E731
+            lista = [(seg(v.apertura), seg(v.cierre))]
+            if v.apertura2 and v.cierre2:
+                lista.append((seg(v.apertura2), seg(v.cierre2)))
+        elif c.ventanas:
+            lista = [tuple(x) for x in c.ventanas]
+        ventana = ventana_de_trabajo(lista)
         servicio = (v.tiempo_atencion_min if v and v.tiempo_atencion_min else None) or demoras.get(cod) or r["demora_por_defecto_min"]
         paradas.append(Parada(
             id=cod, cliente=cod, lat=c.lat, lng=c.lng, pallets=ped.pallets, kg=ped.kg, bultos=ped.bultos,
-            servicio_min=float(servicio), ventana=ventana, tipo=_tipo(c, v, equivalencias),
+            servicio_min=float(servicio), ventana=ventana, ventanas=lista, nota_horario=c.nota_horario, tipo=_tipo(c, v, equivalencias),
             zona=zona_de(c.lat, c.lng) if zona_de else None, lado=lado_del_rio(c.lat, c.lng, rio),
         ))
     return paradas, avisos

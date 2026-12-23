@@ -55,3 +55,4 @@ html, body { margin: 0; height: 100%; color: var(--texto); background: var(--fon
   color: #344054; background: rgba(255,255,255,.75); padding: 1px 5px; border-radius: 4px; pointer-events: none; }
 .frec { color: var(--alerta); font-weight: 600; }
 .num.frec-num { border-color: #f79009; box-shadow: 0 0 0 2px #f79009; }
+.paradas small { color: var(--suave); font-weight: 400; }

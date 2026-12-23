@@ -118,7 +118,7 @@ function pintar(c) {
   const colorDe = {};
   (c.viajes || []).forEach((v, i) => {
     const color = colorDe[v.patente] ??= COLORES[Object.keys(colorDe).length % COLORES.length];
-    const puntos = [DEPOSITO, ...v.paradas.map((p) => [p.lat, p.lng]), DEPOSITO];
+    const puntos = v.geometria ? decodificar(v.geometria) : [DEPOSITO, ...v.paradas.map((p) => [p.lat, p.lng]), DEPOSITO];
     const grupo = L.layerGroup().addTo(mapa);
     L.polyline(puntos, { color, weight: 3, opacity: .8, dashArray: v.vuelta > 1 ? "6 6" : null }).addTo(grupo);
     v.paradas.forEach((p, n) => {
@@ -143,10 +143,27 @@ function pintar(c) {
   if (limites.isValid()) mapa.fitBounds(limites, { padding: [20, 20] });
 }
 
+// Polyline de Google (precisión 5), como la devuelve OSRM.
+function decodificar(str) {
+  const out = [];
+  let i = 0, lat = 0, lng = 0;
+  while (i < str.length) {
+    for (const eje of [0, 1]) {
+      let res = 0, sh = 0, b;
+      do { b = str.charCodeAt(i++) - 63; res |= (b & 0x1f) << sh; sh += 5; } while (b >= 0x20);
+      const d = res & 1 ? ~(res >> 1) : res >> 1;
+      if (eje === 0) lat += d; else lng += d;
+    }
+    out.push([lat / 1e5, lng / 1e5]);
+  }
+  return out;
+}
+
 function popup(p, v, n) {
   const cab = v ? `<b>${esc(v.patente)}${v.vuelta > 1 ? " · 2.ª vuelta" : ""} · parada ${n}</b><br>` : "<b>Sin rutear</b><br>";
   return cab + `${esc(p.cliente)} · ${esc(p.nombre)}<br>` +
     (p.llegada ? `Llegada ${esc(p.llegada)}${p.fuera_de_horario ? ' <b style="color:#b42318">fuera de horario</b>' : ""}<br>` : "") +
+    (p.horario ? `Horario ${esc(p.horario)}<br>` : "") + (p.nota_horario ? `<i>${esc(p.nota_horario)}</i><br>` : "") +
     `${num(p.pallets, 2)} pallets · ${esc(p.bultos)} bultos · ${num(p.kg, 0)} kg` +
     (p.fuera_de_frecuencia ? `<br><b style="color:#b54708">Fuera de su frecuencia (${esc(p.frecuencia)})</b>` : "") +
     (p.parte ? `<br>Pedido dividido: parte ${esc(p.parte)}` : "") + (p.motivo ? `<br>${esc(p.motivo)}` : "");
@@ -170,7 +187,7 @@ function tarjeta(v, color, grupo) {
     </div>
     <ol class="paradas" hidden>${v.paradas.map((p, n) => `
       <li><span>${n + 1}</span><span>${esc(p.nombre || p.cliente)}${p.fuera_de_frecuencia ? ` <span class="frec" title="Frecuencia ${esc(p.frecuencia)}">⚑ ${esc(p.frecuencia)}</span>` : ""}</span>
-      <span class="${p.fuera_de_horario ? "tarde" : ""}">${esc(p.llegada)}</span></li>`).join("")}</ol>`;
+      <span class="${p.fuera_de_horario ? "tarde" : ""}" title="${esc(p.horario ? "Horario " + p.horario : "Sin ventana horaria")}">${esc(p.llegada)}${p.horario ? `<small> · ${esc(p.horario.replace(/ a /g, "–"))}</small>` : ""}</span></li>`).join("")}</ol>`;
   t.addEventListener("click", () => enfocar(t, grupo));
   return t;
 }

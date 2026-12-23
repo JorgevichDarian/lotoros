@@ -28,7 +28,9 @@ class Parada:
     kg: float = 0.0
     bultos: int = 0
     servicio_min: float = 10.0
-    ventana: tuple[int, int] | None = None  # segundos desde 00:00
+    ventana: tuple[int, int] | None = None  # segundos desde 00:00 (la que usa el solver, blanda)
+    ventanas: list[tuple[int, int]] = field(default_factory=list)  # todas las del cliente
+    nota_horario: str = ""
     tipo: str = ""  # "supermercado", "chino", ...
     zona: str | None = None
     lado: str = "neuquen"
@@ -112,10 +114,16 @@ def dividir_grandes(paradas: list[Parada], vehiculos: list[Vehiculo]) -> list[Pa
             resultado.append(Parada(
                 id=f"{p.id}#{k + 1}", cliente=p.cliente, lat=p.lat, lng=p.lng,
                 pallets=p.pallets / n, kg=p.kg / n, bultos=round(p.bultos / n),
-                servicio_min=p.servicio_min, ventana=p.ventana, tipo=p.tipo, zona=p.zona,
+                servicio_min=p.servicio_min, ventana=p.ventana, ventanas=p.ventanas, nota_horario=p.nota_horario, tipo=p.tipo, zona=p.zona,
                 lado=p.lado, parte=k + 1, partes=n,
             ))
     return resultado
+
+
+def fuera_de_ventana(p: Parada, llegada: int) -> bool:
+    if p.ventanas:
+        return not any(a <= llegada <= b for a, b in p.ventanas)
+    return bool(p.ventana and not (p.ventana[0] <= llegada <= p.ventana[1]))
 
 
 def zona_base(z: str | None) -> str:
@@ -352,7 +360,7 @@ def resolver(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tuple[f
             if b:
                 p = paradas[b - 1]
                 llegada = sol.Value(tiempo.CumulVar(sig))
-                fuera = bool(p.ventana and not (p.ventana[0] <= llegada <= p.ventana[1]))
+                fuera = fuera_de_ventana(p, llegada)
                 visitas.append(Visita(p, llegada, fuera))
                 atendidas.add(b)
             i = sig

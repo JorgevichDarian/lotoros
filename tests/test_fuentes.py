@@ -108,3 +108,23 @@ def test_kml_por_capa():
     assert set(capas) == {"Zonas de reparto", "Frecuencias"}
     assert kml.zona_de(capas["Zonas de reparto"], -38.9, -68.1) == "Cuadrado"
     assert kml.zona_de(capas["Frecuencias"], -38.85, -68.15) is None
+
+
+def test_ventanas_de_horario_ent():
+    from motor.fuentes.texto import ventanas
+
+    assert ventanas("09:30 a 14:00; 18:00 a 22:00") == ([(34200, 50400), (64800, 79200)], "")
+    assert ventanas("00:00 a 23:59") == ([], "")
+    assert ventanas("LLAMAR 15 MIN ANTES DE IR") == ([], "LLAMAR 15 MIN ANTES DE IR")
+    assert ventanas("") == ([], "")
+    assert ventanas(None) == ([], "")
+
+
+def test_ventana_de_trabajo():
+    from motor.armar import ventana_de_trabajo
+
+    h = 3600
+    assert ventana_de_trabajo([(9.5 * h, 14 * h), (18 * h, 22 * h)]) == (9.5 * h, 14 * h)
+    assert ventana_de_trabajo([(9 * h, 12 * h), (15 * h, 18 * h)]) == (9 * h, 18 * h)
+    assert ventana_de_trabajo([(18 * h, 23 * h)]) is None
+    assert ventana_de_trabajo([]) is None
