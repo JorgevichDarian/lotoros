@@ -150,6 +150,16 @@ def zona_base(z: str | None) -> str:
     return (z or "").split("·")[0]
 
 
+def _dueno_cercano(p: Parada, por_zona: dict[str, list[Parada]], duenos: dict[str, set[int]]) -> set[int]:
+    mejor, dmin = set(), float("inf")
+    for z, ids in duenos.items():
+        for q in por_zona.get(z, []):
+            d = (q.lat - p.lat) ** 2 + ((q.lng - p.lng) * 0.78) ** 2
+            if d < dmin:
+                mejor, dmin = ids, d
+    return set(mejor)
+
+
 def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tuple[float, float],
                   usar_ventanas: bool = False) -> tuple[dict[str, set[int]], list[str]]:
     """Fase 1. Devuelve, por parada, el conjunto de índices de vehículos permitidos.
@@ -198,6 +208,9 @@ def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tu
         base = {i for i, v in enumerate(vehiculos) if compatible(v, p)}
         if especial(p):
             elegidos = {i for i in restringidos if compatible(vehiculos[i], p)} | duenos.get(p.zona or "", set())
+            # si los camiones restringidos no alcanzan, el supermercado también puede ir en el
+            # primer viaje del camión dueño del sector donde cae
+            elegidos |= _dueno_cercano(p, por_zona, duenos)
             permitidos[p.id] = base & elegidos
         elif p.zona and p.zona in duenos:
             elegidos = duenos[p.zona]
