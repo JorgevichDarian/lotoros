@@ -67,7 +67,7 @@ class Opciones:
     penalidad_cruce_rio_s: int = 3600
     penalidad_fuera_horario_por_s: int = 1
     usar_ventanas: bool = False  # Darian 23/12: el horario del cliente no arma la ruta, solo se muestra
-    prioridad_supermercado: float = 3.0  # multiplica la penalidad por dejar afuera a un supermercado
+    prioridad_supermercado: float = 25.0  # Darian 23/12: un supermercado entra antes que varios clientes chicos
     penalidad_sin_rutear: int = 10_000_000
     costo_fijo_ocupacion: int = 500_000
     recarga_ocupacion_min: float = 0.6
