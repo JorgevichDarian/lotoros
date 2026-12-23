@@ -144,11 +144,13 @@ def vehiculos_del_dia(camiones: list[Camion], dia: date, zonas_por_patente: dict
             zonas=set(zonas_por_patente.get(c.patente, [])),
         )
         vehiculos.append(v)
-        if segunda_vuelta and tipos is None:
+        if segunda_vuelta:
+            # Darian 23/12: los camiones exclusivos también hacen segundo viaje, solo con supermercados
+            maxc2 = int(r.get("recarga", {}).get("max_clientes", 4))
             vehiculos.append(Vehiculo(
                 patente=f"{c.patente}-2", pallets=c.pallets, kg=c.kg,
-                max_clientes=int(r.get("recarga", {}).get("max_clientes", 4)),
-                salida=(11 * 3600, 17 * 3600), jornada_max_s=jornada, tipos_permitidos=None,
+                max_clientes=maxc2 if tipos is None else min(maxc2, v.max_clientes),
+                salida=(11 * 3600, 17 * 3600), jornada_max_s=jornada, tipos_permitidos=tipos,
                 zonas=v.zonas, vuelta=2, principal=c.patente,
             ))
     return vehiculos

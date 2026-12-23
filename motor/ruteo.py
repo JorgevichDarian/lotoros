@@ -208,6 +208,7 @@ def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tu
         base = {i for i, v in enumerate(vehiculos) if compatible(v, p)}
         if especial(p):
             elegidos = {i for i in restringidos if compatible(vehiculos[i], p)} | duenos.get(p.zona or "", set())
+            elegidos |= {i for i, v in enumerate(vehiculos) if v.vuelta == 2 and v.tipos_permitidos is not None and compatible(v, p)}
             # si los camiones restringidos no alcanzan, el supermercado también puede ir en el
             # primer viaje del camión dueño del sector donde cae
             elegidos |= _dueno_cercano(p, por_zona, duenos)
@@ -226,7 +227,10 @@ def asignar_zonas(paradas: list[Parada], vehiculos: list[Vehiculo], deposito: tu
         if vehiculos and any(v.vuelta == 2 for v in vehiculos):
             # supermercados siempre en el primer viaje; con ventanas, la recarga solo lleva a
             # quien recibe a la tarde
-            if p.tipo == "supermercado" or (usar_ventanas and not recibe_a_la_tarde(p)):
+            if p.tipo == "supermercado":
+                # en segundo viaje solo con los camiones exclusivos de supermercados
+                permitidos[p.id] = {i for i in permitidos[p.id] if vehiculos[i].vuelta == 1 or vehiculos[i].tipos_permitidos is not None}
+            elif usar_ventanas and not recibe_a_la_tarde(p):
                 permitidos[p.id] = {i for i in permitidos[p.id] if vehiculos[i].vuelta == 1}
     return permitidos, avisos
 
