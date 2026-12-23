@@ -46,9 +46,10 @@ def lado_por_zona(zona: str | None) -> str | None:
     """El nombre de la zona de My Maps dice la provincia mejor que la línea aproximada del río
     (que, por ejemplo, ponía Santa Genoveva del lado de Cipolletti)."""
     base = (zona or "").split("·")[0].lower()
-    if base.startswith(("neuquen", "neuquén", "plottier", "senillosa", "centenario", "vista alegre", "chañar")):
+    if base.startswith(("neuquen", "neuquén", "plottier", "senillosa", "centenario", "vista alegre", "chañar",
+                        "san patricio", "añelo")):
         return "neuquen"
-    if base.startswith(("cipolletti", "cinco saltos", "fernandez oro", "fernández oro", "allen", "barda del medio")):
+    if base.startswith(("cipolletti", "cipoletti", "cinco saltos", "barda y cordero", "villa manzano", "cordero", "fernandez oro", "fernández oro", "allen", "barda del medio")):
         return "rionegro"
     return None
 
